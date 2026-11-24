@@ -234,12 +234,25 @@ function ShiftAgenda({
   const pending = shift.slots.filter(
     (s) => !s.attendanceId && !(s.leave && !s.leave.replacementMemberId),
   );
+  const activeMemberIds = useMemo(
+    () => new Set(members.map((member) => member.id)),
+    [members],
+  );
+  const selectableSlotIds = new Set(
+    pending.filter((slot) => {
+      const memberId = selection[slot.id]?.memberId ?? defaultMember(slot);
+      return !memberId || activeMemberIds.has(memberId);
+    }).map((slot) => slot.id),
+  );
   const selected = useMemo(
     () =>
       pending
-        .filter((s) => selection[s.id]?.enabled && selection[s.id]?.memberId)
+        .filter(
+          (s) => selection[s.id]?.enabled &&
+            activeMemberIds.has(selection[s.id]!.memberId),
+        )
         .map((s) => ({ slotId: s.id, memberId: selection[s.id]!.memberId })),
-    [shift.revision, selection],
+    [shift.revision, selection, activeMemberIds],
   );
   const signed = shift.slots.filter((s) => s.attendanceId).length;
   const exempt = shift.slots.filter(
@@ -370,6 +383,8 @@ function ShiftAgenda({
                   memberId: defaultMember(slot),
                   baseline: "",
                 };
+                const inactiveMember =
+                  Boolean(state.memberId) && !activeMemberIds.has(state.memberId);
                 return (
                   <div
                     className={`attendance-person ${already ? "signed" : ""}`}
@@ -390,8 +405,10 @@ function ShiftAgenda({
                       <AppInput
                         type="checkbox"
                         aria-label={`选择 ${slot.scheduledMemberName ?? "空位"} 签到`}
-                        checked={state.enabled}
-                        disabled={phase !== "current" || command.pending}
+                        checked={state.enabled && !inactiveMember}
+                        disabled={
+                          phase !== "current" || command.pending || inactiveMember
+                        }
                         onChange={(e) =>
                           setSelection({
                             ...selection,
@@ -438,9 +455,11 @@ function ShiftAgenda({
                           ? "请假豁免"
                           : phase === "ended"
                             ? "未到岗"
-                            : phase === "current"
-                              ? "待签到"
-                              : "等待开班"}
+                            : inactiveMember
+                              ? "人员已停用"
+                              : phase === "current"
+                                ? "待签到"
+                                : "等待开班"}
                     </span>
                     <ActionMenu
                       label={`${slot.scheduledMemberName ?? "席位"}的操作`}
@@ -521,7 +540,7 @@ function ShiftAgenda({
                 <div className="button-row">
                   <AppButton
                     variant="quiet"
-                    disabled={command.pending || !pending.length}
+                    disabled={command.pending || !selectableSlotIds.size}
                     onClick={() =>
                       setSelection(
                         Object.fromEntries(
@@ -533,7 +552,7 @@ function ShiftAgenda({
                                 baseline:
                                   defaultMember(s) + ":" + (s.leave?.id ?? ""),
                               }),
-                              enabled: true,
+                              enabled: selectableSlotIds.has(s.id),
                             },
                           ]),
                         ),
@@ -615,7 +634,9 @@ function ShiftAgenda({
             <div className="dialog-footer">
               <AppButton
                 variant="primary"
-                disabled={!selection[changing]?.memberId}
+                disabled={
+                  !activeMemberIds.has(selection[changing]?.memberId ?? "")
+                }
                 onClick={() => setChanging(null)}
               >
                 完成选择

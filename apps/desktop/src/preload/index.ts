@@ -79,6 +79,8 @@ const api: CheckinApi = {
   chooseAndImportMembers: () => ipcRenderer.invoke(IPC_CHANNELS.importMembers),
   listMembers: () => ipcRenderer.invoke(IPC_CHANNELS.members),
   saveMember: (member) => ipcRenderer.invoke(IPC_CHANNELS.saveMember, member),
+  setMemberActive: (memberId, active) =>
+    ipcRenderer.invoke(IPC_CHANNELS.setMemberActive, memberId, active),
   getSettings: () => ipcRenderer.invoke(IPC_CHANNELS.settings),
   updateSettings: (settings) =>
     ipcRenderer.invoke(IPC_CHANNELS.updateSettings, settings),

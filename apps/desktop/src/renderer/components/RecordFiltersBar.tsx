@@ -83,6 +83,7 @@ export function RecordFiltersBar({
           {members.map((m) => (
             <option key={m.id} value={m.id}>
               {m.name}
+              {!m.active && "（已停用）"}
             </option>
           ))}
         </AppSelect>

@@ -348,7 +348,7 @@ export class ReportService {
       endDate: draft.endDate,
       kind: "all",
     });
-    const members = this.members.list();
+    const members = this.reportMembers(snapshot);
     const names = reportFileNames(draft);
     const schedule = this.scheduleLines(draft.startDate, draft.endDate);
     const warnings = this.buildWarnings(snapshot, members, schedule, draft);
@@ -786,6 +786,13 @@ export class ReportService {
     };
   }
 
+  private reportMembers(snapshot: DashboardSnapshot): Member[] {
+    const memberIds = new Set(
+      snapshot.members.map((summary) => summary.memberId),
+    );
+    return this.members.list(false).filter((member) => memberIds.has(member.id));
+  }
+
   private buildWarnings(
     snapshot: DashboardSnapshot,
     members: Member[],
@@ -1003,7 +1010,7 @@ export class ReportService {
       }),
     );
     const membersById = new Map(
-      this.members.list().map((member) => [member.id, member]),
+      this.reportMembers(snapshot).map((member) => [member.id, member]),
     );
     const recommendationRows = draft.recommendations.map((recommendation) => {
       const member = recommendation.memberId
@@ -1064,7 +1071,7 @@ export class ReportService {
     const zip = new PizZip(await readFile(template));
     const document = zip.file("word/document.xml");
     if (!document) throw new Error("工资考核模板缺少 word/document.xml");
-    const members = this.members.list();
+    const members = this.reportMembers(snapshot);
     let xml = replaceRepeatedRows(
       document.asText(),
       "[time]",
@@ -1122,7 +1129,7 @@ export class ReportService {
         a.date.localeCompare(b.date) ||
         a.startTime.localeCompare(b.startTime),
     );
-    const members = this.members.list();
+    const members = this.reportMembers(snapshot);
     const blockCount = 15;
     const dataRows = 37;
     for (let memberIndex = 0; memberIndex < blockCount; memberIndex += 1) {

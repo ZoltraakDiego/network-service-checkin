@@ -372,6 +372,7 @@ export interface BackupEntry {
 
 export interface BootstrapData {
   members: Member[];
+  memberDirectory: Member[];
   todayShifts: ShiftView[];
   currentShifts: ShiftView[];
   nextShifts: ShiftView[];
@@ -484,6 +485,7 @@ export interface CheckinApi {
   } | null>;
   listMembers(): Promise<Member[]>;
   saveMember(member: Partial<Member> & { name: string }): Promise<Member>;
+  setMemberActive(memberId: string, active: boolean): Promise<Member>;
   getSettings(): Promise<Settings>;
   updateSettings(settings: Settings): Promise<Settings>;
   getShiftTimeSettings(): Promise<ShiftTimeSettings>;

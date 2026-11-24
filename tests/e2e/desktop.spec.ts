@@ -182,8 +182,18 @@ test("隔离渲染器、主页面与无横向溢出", async () => {
   await expect(page.locator(".occurrence-event").first()).toBeAttached();
 });
 
-test("成员编辑使用独立会话，取消保留旧资料", async () => {
-  const { page } = await launchFixture();
+test("已签到成员仍可编辑资料，切换成员保留原记录", async () => {
+  const { page, current, today } = await launchFixture();
+  const memberId = current.memberIds.陈嘉!;
+  const [checkedIn] = await page.evaluate(
+    ({ shiftId, slotId, memberId, today }) =>
+      window.checkinApi.checkIn(
+        shiftId,
+        [{ slotId, memberId }],
+        new Date(`${today}T12:00:00`).toISOString(),
+      ),
+    { shiftId: current.shiftId, slotId: current.slotIds[1]!, memberId, today },
+  );
   await nav(page, "成员与排班源");
   await page.getByRole("button", { name: "编辑 林清", exact: true }).click();
   await page
@@ -206,9 +216,24 @@ test("成员编辑使用独立会话，取消保留旧资料", async () => {
     .fill("测试学院");
   await page.getByRole("button", { name: "保存成员", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "编辑 陈嘉" })).toHaveCount(0);
+  await page.reload();
   const result = await page.evaluate(() => window.checkinApi.listMembers());
   expect(result.find((m) => m.name === "林清")?.college).toBe("");
-  expect(result.find((m) => m.name === "陈嘉")?.college).toBe("测试学院");
+  expect(result.find((m) => m.id === memberId)?.college).toBe("测试学院");
+  const records = await page.evaluate(
+    ({ today, memberId }) =>
+      window.checkinApi.listRecords({ startDate: today, endDate: today, memberId }),
+    { today, memberId },
+  );
+  expect(records).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        id: checkedIn!.record.id,
+        actualMemberId: memberId,
+        status: "active",
+      }),
+    ]),
+  );
 });
 
 test("650ms 内切页、切月以及正常关窗都会保存最新草稿", async () => {
@@ -810,8 +835,9 @@ test("日历拖动持久化，拉伸保存失败复原布局和数据库", async
     .toBeLessThanOrEqual(1);
 });
 
-test("导入成员须先预览，应用后更新成员列表并保留学号前导零", async () => {
-  const { app, page, directory } = await launchFixture();
+test("增量导入保留学号前导零，老成员可停用和恢复", async () => {
+  const { app, page, directory, current, today } = await launchFixture();
+  const memberId = current.memberIds.陈嘉!;
   const workbook = new ExcelJS.Workbook();
   workbook.addWorksheet("成员").addRows([
     ["姓名", "学号", "学院"],
@@ -851,6 +877,49 @@ test("导入成员须先预览，应用后更新成员列表并保留学号前�
       (m) => m.name === "新成员",
     )?.studentId,
   ).toBe("00012345");
+  await page.getByRole("button", { name: "停用 陈嘉", exact: true }).click();
+  await page.getByRole("button", { name: "确认停用", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "编辑 陈嘉", exact: true }),
+  ).toHaveCount(0);
+  expect(
+    (await page.evaluate(() => window.checkinApi.listMembers())).some(
+      (m) => m.id === memberId,
+    ),
+  ).toBe(false);
+  const history = await page.evaluate(
+    ({ today, memberId }) =>
+      window.checkinApi.listRecords({ startDate: today, endDate: today, memberId }),
+    { today, memberId },
+  );
+  expect(history).toEqual([
+    expect.objectContaining({ actualMemberId: memberId, paidMinutes: 5 }),
+  ]);
+  await nav(page, "今日签到");
+  await expect(
+    page.locator(".agenda-row.current").getByRole("checkbox", {
+      name: "选择 陈嘉 签到",
+      exact: true,
+    }),
+  ).toBeDisabled();
+  await nav(page, "工时记录");
+  await page.getByRole("combobox", { name: "筛选成员" }).fill("陈嘉");
+  await page.getByRole("option", { name: "陈嘉（已停用）", exact: true }).click();
+  await expect(page.getByRole("row").filter({ hasText: "陈嘉" })).toBeVisible();
+
+  await page.reload();
+  await nav(page, "成员与排班源");
+  await page.locator(".members-section .ui-select-trigger").click();
+  await page.getByRole("option", { name: "已停用成员", exact: true }).click();
+  await page.getByRole("button", { name: "恢复 陈嘉", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "恢复 陈嘉", exact: true }),
+  ).toHaveCount(0);
+  expect(
+    (await page.evaluate(() => window.checkinApi.listMembers())).find(
+      (m) => m.name === "陈嘉",
+    )?.id,
+  ).toBe(memberId);
 });
 
 test("最近操作撤销后立即刷新当前记录页", async () => {

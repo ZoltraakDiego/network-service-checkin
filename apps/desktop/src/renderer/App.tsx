@@ -303,7 +303,7 @@ function Workspace() {
                 )}
                 {page === "dashboard" && (
                   <DashboardPage
-                    members={data.members}
+                    members={data.memberDirectory}
                     onOpenRecords={openRecords}
                     context={filters}
                     onContextChange={setFilters}
@@ -312,6 +312,7 @@ function Workspace() {
                 {page === "records" && (
                   <RecordsPage
                     members={data.members}
+                    memberDirectory={data.memberDirectory}
                     onChanged={refresh}
                     context={filters}
                     onContextChange={setFilters}
@@ -324,7 +325,9 @@ function Workspace() {
                     onOpenRecords={() => openRecords()}
                   />
                 )}
-                {page === "reports" && <ReportsPage members={data.members} />}
+                {page === "reports" && (
+                  <ReportsPage members={data.memberDirectory} />
+                )}
                 {page === "data" && (
                   <DataPage data={data} onChanged={refresh} />
                 )}

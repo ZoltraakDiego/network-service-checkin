@@ -25,11 +25,13 @@ import { errorMessage } from "../App";
 
 export function RecordsPage({
   members,
+  memberDirectory,
   onChanged,
   context,
   onContextChange,
 }: {
   members: Member[];
+  memberDirectory: Member[];
   onChanged(): Promise<void>;
   context: RecordFilters;
   onContextChange(value: RecordFilters): void;
@@ -93,7 +95,7 @@ export function RecordsPage({
         <AppButton onClick={() => setManual(true)}>＋ 补记签到</AppButton>
       </div>
       <RecordFiltersBar
-        members={members}
+        members={memberDirectory}
         value={context}
         onChange={onContextChange}
       />

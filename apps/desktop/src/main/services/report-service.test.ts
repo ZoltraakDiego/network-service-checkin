@@ -46,6 +46,8 @@ describe("ReportService", () => {
       ], "2026-09-07T17:10:00+08:00");
       const overtime = adjustments.createOvertime({ memberId: desk.memberIds.甲!, date: "2026-09-07", startTime: "20:00", endTime: "22:00", note: "晚间维护" });
       attendance.addManual({ slotId: overtime.slotId, memberId: desk.memberIds.甲!, historicalPunchTime: "2026-09-07T20:00:00+08:00" });
+      members.setActive(maintenance.memberIds.乙!, false);
+      members.save({ name: "当期没有工时的停用成员", active: false });
       const service = new ReportService(store, dashboard, members, settings, resolve("resources/templates"));
       const draft = {
         ...defaultReportDraft(2026, 9),
@@ -70,6 +72,7 @@ describe("ReportService", () => {
       expect(workbook.getWorksheet("工时记录")?.getCell("D2").value).toBe("工时（h）");
       const memberTitles = Array.from({ length: 15 }, (_, index) => String(workbook.getWorksheet("工时记录")?.getCell(1, 1 + index * 9).value ?? ""));
       expect(memberTitles.some((title) => title.includes("甲") && title.includes("工时：9.25h"))).toBe(true);
+      expect(memberTitles.some((title) => title.includes("乙") && title.includes("工时：2h"))).toBe(true);
       expect(workbook.getWorksheet("签到明细")?.getCell("L1").value).toBe("计薪工时（h）");
       const detailRows = workbook.getWorksheet("签到明细")!.getRows(2, 5) ?? [];
       const overtimeRow = detailRows.find((row) => row.getCell(3).value === "加班");
@@ -92,10 +95,13 @@ describe("ReportService", () => {
       const wageXml = new PizZip(await readFile(wageFile.path)).file("word/document.xml")?.asText() ?? "";
       const wageText = [...wageXml.matchAll(/<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g)].map((match) => match[1]).join("");
       expect(wageText).toContain("4h");
+      expect(wageText).toContain("乙");
 
       const systemDefaultPreview = service.preview({ ...draft, wageWorkloads: {} });
       const wageRows = systemDefaultPreview.files.find((file) => file.key === "wageAssessment")?.tables[0]?.rows ?? [];
       expect(wageRows.some((row) => row.includes("甲") && row.includes("9.25h"))).toBe(true);
+      expect(wageRows.some((row) => row.includes("乙") && row.includes("2h"))).toBe(true);
+      expect(systemDefaultPreview.snapshot.members.map((member) => member.memberName)).toEqual(["甲", "乙"]);
 
       const snapshot = JSON.parse(
         (store.prepare("SELECT snapshot_json FROM export_batches WHERE id = ?").get(result.batchId) as { snapshot_json: string }).snapshot_json,

@@ -337,8 +337,10 @@ export function registerIpcHandlers(context: ServiceContext): void {
     const shifts = context.attendance.getCurrentAndNext(nowValue);
     const date = nowValue ? new Date(nowValue) : new Date();
     const localDate = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+    const memberDirectory = context.members.list(false);
     return {
-      members: context.members.list(),
+      members: memberDirectory.filter((member) => member.active),
+      memberDirectory,
       todayShifts: context.attendance.getShiftsForDate(localDate),
       currentShifts: shifts.current,
       nextShifts: shifts.next,
@@ -555,6 +557,9 @@ export function registerIpcHandlers(context: ServiceContext): void {
         })
         .parse(member),
     ),
+  );
+  invoke(IPC_CHANNELS.setMemberActive, async (memberId, active) =>
+    context.members.setActive(id.parse(memberId), z.boolean().parse(active)),
   );
   invoke(IPC_CHANNELS.settings, async () => context.settings.get());
   invoke(IPC_CHANNELS.updateSettings, async (settings) =>

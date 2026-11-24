@@ -82,7 +82,6 @@ export class DashboardService {
     const allRecords = filters.memberId
       ? this.attendance.listRecords({ startDate: filters.startDate, endDate: filters.endDate, kind: filters.kind })
       : records;
-    const allMembers = this.members.list();
     const leaveRowKindCondition = filters.kind === "overtime" ? "AND 1 = 0" : kindCondition;
     const leaveRows = this.store.prepare(`
       SELECT lr.member_id
@@ -92,7 +91,14 @@ export class DashboardService {
       WHERE lr.status = 'active' AND s.active = 1 AND s.work_type = 'regular'
         AND s.date BETWEEN ? AND ? ${leaveRowKindCondition}
     `).all(...leaveParameters) as unknown as Array<{ member_id: string }>;
-    const selectedMembers = filters.memberId ? allMembers.filter((member) => member.id === filters.memberId) : allMembers;
+    const participantIds = new Set([
+      ...allRecords.map((record) => record.actualMemberId),
+      ...leaveRows.map((row) => row.member_id),
+    ]);
+    const selectedMembers = this.members.list(false).filter((member) =>
+      (member.active || participantIds.has(member.id)) &&
+      (!filters.memberId || member.id === filters.memberId),
+    );
     const summaries: MemberSummary[] = selectedMembers.map((member) => {
       const memberRecords = allRecords.filter((record) => record.actualMemberId === member.id);
       const minutesFor = (kind: ShiftKind) =>

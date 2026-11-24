@@ -497,6 +497,12 @@ function ReportEditor({
         </label>
       </div>
     );
+  const participantIds = new Set(
+    preview?.snapshot.members.map((member) => member.memberId),
+  );
+  const reportMembers = members.filter(
+    (member) => member.active || participantIds.has(member.id),
+  );
   if (fileKey === "performance")
     return (
       <PerformanceEditor
@@ -504,7 +510,7 @@ function ReportEditor({
         setDraft={setDraft}
         preview={preview}
         settings={settings}
-        members={members}
+        members={reportMembers}
       />
     );
   if (fileKey === "wageAssessment")
@@ -513,7 +519,7 @@ function ReportEditor({
         draft={draft}
         setDraft={setDraft}
         preview={preview}
-        members={members}
+        members={reportMembers}
       />
     );
   if (fileKey === "timeRecord")

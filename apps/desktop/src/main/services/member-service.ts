@@ -75,6 +75,13 @@ export class MemberService {
     return row ? toMember(row) : null;
   }
 
+  setActive(id: string, active: boolean): Member {
+    const member = this.get(id);
+    if (!member) throw new Error("成员不存在");
+    if (member.active === active) return member;
+    return this.save({ id, name: member.name, active });
+  }
+
   findByExactName(name: string): Member[] {
     const rows = this.store
       .prepare(

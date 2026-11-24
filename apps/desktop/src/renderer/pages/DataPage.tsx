@@ -26,6 +26,7 @@ export function DataPage({
     member: Member;
   } | null>(null);
   const [query, setQuery] = useState("");
+  const [memberStatus, setMemberStatus] = useState("active");
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [resolutions, setResolutions] = useState<
     Record<string, "keep" | "replace">
@@ -33,7 +34,7 @@ export function DataPage({
   const [parsing, setParsing] = useState(false);
   const [error, setError] = useState("");
   const command = useCommand(onChanged);
-  const { notify } = useFeedback();
+  const { notify, confirm } = useFeedback();
   async function choose(kind: "schedule" | "members") {
     if (parsing || command.pending) return;
     setParsing(true);
@@ -62,7 +63,25 @@ export function DataPage({
       setError(errorMessage(e));
     }
   }
-  const filtered = data.members.filter((m) =>
+  async function changeMemberStatus(member: Member) {
+    if (
+      member.active &&
+      !(await confirm({
+        title: `停用 ${member.name}？`,
+        message: "停用后将从新签到和排班的候选名单移除，原班次、签到和工时仍可查询。",
+        confirmLabel: "确认停用",
+      }))
+    ) return;
+    await command.run(
+      () => window.checkinApi.setMemberActive(member.id, !member.active),
+      member.active ? "成员已停用" : "成员已恢复",
+    );
+  }
+  const showInactive = memberStatus === "inactive";
+  const members = showInactive
+    ? data.memberDirectory.filter((member) => !member.active)
+    : data.members;
+  const filtered = members.filter((m) =>
     [m.name, m.college, m.studentId, m.role].some((s) => s.includes(query)),
   );
   return (
@@ -141,9 +160,17 @@ export function DataPage({
       <section className="members-section">
         <div className="card-title-row">
           <h2>
-            成员资料 <small>{data.members.length} 人</small>
+            成员资料 <small>{members.length} 人</small>
           </h2>
           <div className="button-row">
+            <AppSelect
+              aria-label="成员状态"
+              value={memberStatus}
+              onChange={(e) => setMemberStatus(e.target.value)}
+            >
+              <option value="active">在岗成员</option>
+              <option value="inactive">已停用成员</option>
+            </AppSelect>
             <AppInput
               type="search"
               aria-label="搜索成员"
@@ -151,16 +178,19 @@ export function DataPage({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
-            <AppButton
-              onClick={() =>
-                setEditing({
-                  session: crypto.randomUUID(),
-                  member: emptyMember(),
-                })
-              }
-            >
-              ＋ 新增成员
-            </AppButton>
+            {!showInactive && (
+              <AppButton
+                disabled={command.pending}
+                onClick={() =>
+                  setEditing({
+                    session: crypto.randomUUID(),
+                    member: emptyMember(),
+                  })
+                }
+              >
+                ＋ 新增成员
+              </AppButton>
+            )}
           </div>
         </div>
         {!filtered.length ? (
@@ -169,7 +199,9 @@ export function DataPage({
             description={
               query
                 ? "换一个关键词，或清空筛选。"
-                : "可以导入成员表，也可以手动新增。"
+                : showInactive
+                  ? "停用的成员会显示在这里，可恢复为在岗成员。"
+                  : "可以导入成员表，也可以手动新增。"
             }
           />
         ) : (
@@ -199,6 +231,7 @@ export function DataPage({
                       <AppButton
                         size="compact"
                         variant="quiet"
+                        disabled={command.pending}
                         aria-label={`编辑 ${m.name}`}
                         onClick={() =>
                           setEditing({
@@ -208,6 +241,15 @@ export function DataPage({
                         }
                       >
                         编辑
+                      </AppButton>
+                      <AppButton
+                        size="compact"
+                        variant="quiet"
+                        disabled={command.pending}
+                        aria-label={`${m.active ? "停用" : "恢复"} ${m.name}`}
+                        onClick={() => changeMemberStatus(m)}
+                      >
+                        {m.active ? "停用" : "恢复"}
                       </AppButton>
                     </td>
                   </tr>
@@ -449,7 +491,8 @@ function MemberEditor({
           onClick={async () => {
             setSaving(true);
             try {
-              if (!(await onSave({ ...value, id: member.id || undefined })))
+              const { active, ...profile } = value;
+              if (!(await onSave({ ...profile, id: member.id || undefined })))
                 setError("保存失败，输入已保留，请重试。");
             } finally {
               setSaving(false);

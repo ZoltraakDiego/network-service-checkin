@@ -35,6 +35,7 @@ export const IPC_CHANNELS = {
   importMembers: "members:choose-import",
   members: "members:list",
   saveMember: "members:save",
+  setMemberActive: "members:set-active",
   settings: "settings:get",
   updateSettings: "settings:update",
   shiftTimeSettings: "settings:shift-times:get",
