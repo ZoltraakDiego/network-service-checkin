@@ -278,6 +278,40 @@ test("650ms 内切页、切月以及正常关窗都会保存最新草稿", async
   }
 });
 
+test("绩效评分的上下箭头按一分调节并自动保存", async () => {
+  const { page, current, today } = await launchFixture();
+  await page.setViewportSize({ width: 760, height: 540 });
+  await nav(page, "月度导出");
+  await page.getByRole("button", { name: /全员绩效考核表/ }).click();
+  const row = page.getByRole("row").filter({ hasText: "林清" });
+  const attendance = row.getByRole("textbox", { name: "林清 考勤", exact: true });
+  const activity = row.getByRole("textbox", { name: "林清 活动", exact: true });
+  const incrementAttendance = row.getByRole("button", { name: "增加 林清 考勤", exact: true });
+  const decrementAttendance = row.getByRole("button", { name: "减少 林清 考勤", exact: true });
+  const incrementActivity = row.getByRole("button", { name: "增加 林清 活动", exact: true });
+  const decrementActivity = row.getByRole("button", { name: "减少 林清 活动", exact: true });
+  const total = row.getByRole("cell").last();
+
+  await expect(attendance).toHaveValue("30");
+  await expect(activity).toHaveValue("0");
+  await expect(incrementAttendance).toBeDisabled();
+  await expect(decrementActivity).toBeDisabled();
+  await expect(total).toHaveText("100");
+
+  await decrementAttendance.click();
+  await expect(attendance).toHaveValue("29");
+  await expect(total).toHaveText("99");
+  await incrementActivity.click();
+  await expect(activity).toHaveValue("1");
+  await expect(total).toHaveText("100");
+
+  const [year, month] = today.split("-").map(Number);
+  await expect.poll(() => page.evaluate(
+    async ({ year, month, memberId }) => (await window.checkinApi.getReportDraft(year, month)).scores[memberId],
+    { year: year!, month: month!, memberId: current.memberIds.林清! },
+  )).toMatchObject({ attendance: 29, attendanceOverridden: true, activity: 1 });
+});
+
 test("人员搜索不沿用旧 ID，增员、移除、恢复保持原席位", async () => {
   const { page, current } = await launchFixture();
   const row = page.locator(".agenda-row.current").first();
@@ -329,18 +363,78 @@ test("人员搜索不沿用旧 ID，增员、移除、恢复保持原席位", as
   );
 });
 
-test("签到重复提交防护及批量撤销只撤销本次新记录", async () => {
+test("默认逐人签到，人员行可直接换人且留存原席位和打卡时间", async () => {
   const { page, current, today } = await launchFixture();
   const row = page.locator(".agenda-row.current").first();
+  const change = row.getByRole("button", { name: "更改人员 林清", exact: true });
+  await expect(row.getByRole("checkbox")).toHaveCount(0);
+  await expect(row.getByRole("button", { name: "签到 林清", exact: true })).toBeEnabled();
+  await change.hover();
+  await page.mouse.down();
+  await expect.poll(() => change.evaluate((button) => getComputedStyle(button).transform)).not.toBe("none");
+  await page.mouse.up();
+  const picker = page.getByRole("dialog", { name: "选择实际到场人员" });
+  await expect(picker).toBeVisible();
+  await member(page, "实际到场人员", "何悦");
+  await picker.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(row.getByRole("button", { name: "签到 林清", exact: true })).toBeEnabled();
+
+  await change.click();
+  await member(page, "实际到场人员", "何悦");
+  await picker.getByRole("button", { name: "完成选择", exact: true }).click();
+  await expect(row.getByText("负责人 · 原排班 林清", { exact: true })).toBeVisible();
+  const sign = row.getByRole("button", { name: "签到 何悦", exact: true });
+  await sign.click();
+  await expect(row.locator(".attendance-check-pop")).toHaveCount(1);
+  const readShiftRecords = async () => (await page.evaluate(
+    (date) => window.checkinApi.listRecords({ startDate: date, endDate: date }),
+    today,
+  )).filter((record) => record.shiftId === current.shiftId);
+  const before = await readShiftRecords();
+  expect(before).toHaveLength(1);
+  expect(before[0]).toMatchObject({
+    slotId: current.slotIds[0],
+    scheduledMemberName: "林清",
+    actualMemberName: "何悦",
+  });
+
+  await row.getByRole("button", { name: "更改人员 何悦", exact: true }).click();
+  await member(page, "实际到场人员", "林清");
+  await page.getByRole("button", { name: "保存更正", exact: true }).click();
+  await expect(row.getByRole("button", { name: "更改人员 林清", exact: true })).toBeEnabled();
+  expect(await readShiftRecords()).toEqual([
+    expect.objectContaining({
+      id: before[0]!.id,
+      slotId: before[0]!.slotId,
+      punchTime: before[0]!.punchTime,
+      paidMinutes: before[0]!.paidMinutes,
+      actualMemberName: "林清",
+    }),
+  ]);
+});
+
+test("显式批量签到防重复提交，撤销只影响本批记录", async () => {
+  const { page, current, today } = await launchFixture();
+  const row = page.locator(".agenda-row.current").first();
+  await row.getByRole("button", { name: "批量签到", exact: true }).click();
+  await row
+    .getByRole("checkbox", { name: "选择 林清 签到", exact: true })
+    .press("Space");
+  await row.getByRole("button", { name: "退出批量签到", exact: true }).click();
+  await expect(row.getByRole("checkbox")).toHaveCount(0);
+  await row.getByRole("button", { name: "批量签到", exact: true }).click();
+  await expect(row.getByRole("checkbox", { name: "选择 林清 签到", exact: true })).not.toBeChecked();
   await row
     .getByRole("checkbox", { name: "选择 林清 签到", exact: true })
     .press("Space");
   await row
-    .getByRole("button", { name: "为所选 1 人签到", exact: true })
+    .getByRole("checkbox", { name: "选择 周宁 签到", exact: true })
+    .press("Space");
+  await row
+    .getByRole("button", { name: "为所选 2 人签到", exact: true })
     .dblclick();
-  await expect(
-    row.locator(".person-label").filter({ hasText: "林清" }),
-  ).toBeVisible();
+  await expect(row.locator(".attendance-check-pop")).toHaveCount(2);
+  await expect(row.getByRole("checkbox")).toHaveCount(0);
   const records = await page.evaluate(
     (today) =>
       window.checkinApi.listRecords({
@@ -354,7 +448,7 @@ test("签到重复提交防护及批量撤销只撤销本次新记录", async ()
     records.filter(
       (r) => r.shiftId === current.shiftId && r.status === "active",
     ),
-  ).toHaveLength(1);
+  ).toHaveLength(2);
   await page
     .locator(".ui-toast")
     .getByRole("button", { name: "撤销", exact: true })
@@ -386,10 +480,7 @@ test("写入成功但刷新失败不会报告写入失败或重写", async () =>
   }, IPC_CHANNELS.bootstrap);
   const row = page.locator(".agenda-row.current").first();
   await row
-    .getByRole("checkbox", { name: "选择 林清 签到", exact: true })
-    .press("Space");
-  await row
-    .getByRole("button", { name: "为所选 1 人签到", exact: true })
+    .getByRole("button", { name: "签到 林清", exact: true })
     .click();
   await expect(
     page.getByText("已保存，但刷新失败。请重新加载，不要重复提交。", {
@@ -434,6 +525,19 @@ test("关键页面在指定分辨率和缩放下留档", async () => {
         await expect(page.locator(".occurrence-event").first()).toBeAttached();
       if (name === "月度导出")
         await expect(page.getByText("文件目录", { exact: true })).toBeVisible();
+      if (key === "members") {
+        const controls = await page.locator(".members-toolbar").evaluate((toolbar) =>
+          Array.from(toolbar.children, (control) => control.getBoundingClientRect())
+            .filter(({ width, height }) => width > 0 && height > 0)
+            .map(({ top, height, left, right }) => ({ centerY: top + height / 2, left, right })),
+        );
+        expect(controls).toHaveLength(3);
+        const [status, search, add] = controls;
+        expect(Math.abs(status!.centerY - search!.centerY)).toBeLessThanOrEqual(1);
+        expect(Math.abs(search!.centerY - add!.centerY)).toBeLessThanOrEqual(1);
+        expect(status!.right).toBeLessThanOrEqual(search!.left);
+        expect(search!.right).toBeLessThanOrEqual(add!.left);
+      }
       expect(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth,
@@ -524,6 +628,8 @@ test("三人维修班多选在目标尺寸和缩放下填满工作区且不溢�
   const { page, app } = await launchFixture();
   const row = page.locator(".agenda-row.current").first();
   await expect(row.getByRole("heading", { name: "维修班" })).toBeVisible();
+  await expect(row.getByRole("button", { name: "签到 林清", exact: true })).toBeVisible();
+  await row.getByRole("button", { name: "批量签到", exact: true }).click();
   await row
     .getByRole("button", { name: "选择全部待签到", exact: true })
     .click();
@@ -618,10 +724,7 @@ test("签到倒计时、折叠状态标记和全窗口超时提醒可用", async
   const row = page.locator(".agenda-row.current").first();
   await expect(row.getByLabel("距离当前班结束", { exact: true })).toBeVisible();
   await row
-    .getByRole("checkbox", { name: "选择 林清 签到", exact: true })
-    .press("Space");
-  await row
-    .getByRole("button", { name: "为所选 1 人签到", exact: true })
+    .getByRole("button", { name: "签到 林清", exact: true })
     .click();
   await expect(row.locator(".attendance-check-pop")).toHaveCount(1);
   await row.locator(".agenda-toggle").click();
@@ -696,6 +799,10 @@ test("页面与细节动效使用统一短时长并支持减少动态效果", as
       transition: getComputedStyle(element).transitionDuration,
     })),
   ).toEqual({ animation: "none", transition: "0s" });
+  await nav(page, "今日签到");
+  const row = page.locator(".agenda-row.current").first();
+  await expect(row.locator(".attendance-person-name").first()).toHaveCSS("animation-name", "none");
+  await expect(row.getByRole("button", { name: "签到 林清", exact: true })).toHaveCSS("transition-duration", "0s");
 });
 
 test("草稿写入失败可以取消离开，保留输入并重试", async () => {
@@ -897,8 +1004,8 @@ test("增量导入保留学号前导零，老成员可停用和恢复", async ()
   ]);
   await nav(page, "今日签到");
   await expect(
-    page.locator(".agenda-row.current").getByRole("checkbox", {
-      name: "选择 陈嘉 签到",
+    page.locator(".agenda-row.current").getByRole("button", {
+      name: "签到 陈嘉",
       exact: true,
     }),
   ).toBeDisabled();
@@ -926,10 +1033,7 @@ test("最近操作撤销后立即刷新当前记录页", async () => {
   const { page } = await launchFixture();
   const row = page.locator(".agenda-row.current").first();
   await row
-    .getByRole("checkbox", { name: "选择 林清 签到", exact: true })
-    .press("Space");
-  await row
-    .getByRole("button", { name: "为所选 1 人签到", exact: true })
+    .getByRole("button", { name: "签到 林清", exact: true })
     .click();
   await nav(page, "工时记录");
   await page.getByRole("button", { name: "签到明细", exact: true }).click();
@@ -948,17 +1052,20 @@ test("最近操作撤销后立即刷新当前记录页", async () => {
 });
 
 test("0.5.1 二进制产生的真实 v3 数据由候选二进制备份并升级", async () => {
+  const { version } = JSON.parse(
+    await readFile(resolve(__dirname, "../../package.json"), "utf8"),
+  ) as { version: string };
   const oldExe = resolve(
     __dirname,
     "../../.tmp/v051-binary/网络服务小组签到与月报.exe",
   );
   const candidateExe = resolve(
     __dirname,
-    "../../apps/desktop/release/candidate-0.6.3/win-unpacked/网络服务小组签到与月报.exe",
+    `../../apps/desktop/release/candidate-${version}/win-unpacked/网络服务小组签到与月报.exe`,
   );
   test.skip(
     !existsSync(oldExe) || !existsSync(candidateExe),
-    "先保留 0.5.1 解包目录并构建 0.6.3 候选包",
+    `先保留 0.5.1 解包目录并构建 ${version} 候选包`,
   );
   const directory = await mkdtemp(join(tmpdir(), "checkin-binary-upgrade-"));
   const env = { ...process.env, NODE_ENV: "test" };
@@ -1027,7 +1134,7 @@ test("0.5.1 二进制产生的真实 v3 数据由候选二进制备份并升级"
       version: app.getVersion(),
       packaged: app.isPackaged,
     })),
-  ).toEqual({ version: "0.6.3", packaged: true });
+  ).toEqual({ version, packaged: true });
   await expect(
     page.getByRole("heading", { name: "今日签到", exact: true }),
   ).toBeVisible();
@@ -1038,7 +1145,7 @@ test("0.5.1 二进制产生的真实 v3 数据由候选二进制备份并升级"
   ).toBe("undefined");
   await nav(page, "设置");
   const updates = await page.evaluate(() => window.checkinApi.getUpdateState());
-  expect(updates.currentVersion).toBe("0.6.3");
+  expect(updates.currentVersion).toBe(version);
   expect(updates.supported).toBe(true);
   const probe = new DatabaseSync(database, { readOnly: true });
   try {

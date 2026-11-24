@@ -527,6 +527,49 @@ button:disabled {
   min-width: 0;
   max-width: 100%;
 }
+.ui-number-stepper {
+  display: grid;
+  grid-template: repeat(2, 1fr) / minmax(0, 1fr) 22px;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  background: #fff;
+}
+.ui-number-stepper:focus-within {
+  border-color: var(--primary);
+}
+.ui-number-stepper > .ui-input {
+  grid-column: 1;
+  grid-row: span 2;
+  min-width: 0;
+  border: 0;
+  border-radius: 6px 0 0 6px;
+}
+.ui-number-step {
+  grid-column: 2;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--control-border);
+  border-radius: 0 5px 0 0;
+  background: var(--sidebar);
+  color: var(--text);
+  font: 13px/1 "Segoe UI Symbol", sans-serif;
+  transition: background var(--motion-fast) var(--motion-ease);
+}
+.ui-number-step + .ui-number-step {
+  border-top: 1px solid var(--control-border);
+  border-radius: 0 0 5px 0;
+}
+.ui-number-step[data-hovered],
+.ui-number-step[data-pressed] {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.ui-number-step[data-disabled] {
+  color: var(--muted);
+  opacity: .45;
+}
 .ui-select-trigger {
   display: flex;
   justify-content: space-between;
@@ -1162,12 +1205,54 @@ tbody tr:last-child td {
 }
 .attendance-person {
   display: grid;
-  grid-template-columns: 24px minmax(100px, 1fr) auto 32px;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
   min-height: 61px;
   border-top: 1px solid var(--border);
   padding: 8px 0;
+}
+.attendance-person.batch {
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+}
+.attendance-person.batch .person-label {
+  grid-column: 2;
+}
+.attendance-person.batch .attendance-person-actions {
+  grid-column: 3;
+}
+.person-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.person-name-line,
+.attendance-person-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.attendance-person-actions {
+  justify-content: flex-end;
+}
+.attendance-row-action.ui-button {
+  white-space: nowrap;
+  transition:
+    background var(--motion-fast) var(--motion-ease),
+    border-color var(--motion-fast) var(--motion-ease),
+    transform var(--motion-fast) var(--motion-ease);
+}
+.attendance-row-action.ui-button[data-pressed] {
+  transform: scale(0.96);
+}
+.attendance-person-name {
+  animation: attendance-name-change var(--motion-fast) var(--motion-ease) both;
+}
+@keyframes attendance-name-change {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
 }
 .person-label strong,
 .person-label small {
@@ -1182,10 +1267,8 @@ tbody tr:last-child td {
   color: var(--muted);
   margin-top: 3px;
 }
-.attendance-person > span {
-  font-size: 12px;
-}
 .person-status {
+  font-size: 12px;
   transition: color var(--motion-fast) ease-out;
 }
 .signed-mark {
@@ -1208,9 +1291,6 @@ tbody tr:last-child td {
 .attendance-check-pop {
   animation: attendance-check-pop 220ms ease-out both;
 }
-.exempt-mark {
-  color: var(--muted);
-}
 .success-text {
   color: var(--green);
 }
@@ -1228,7 +1308,8 @@ tbody tr:last-child td {
   margin: 0;
   gap: 3px;
 }
-.agenda-actions > .button-row:last-child {
+.agenda-actions > .agenda-batch-controls {
+  flex-basis: auto;
   justify-content: flex-end;
 }
 .inline-editor {
@@ -1257,8 +1338,20 @@ tbody tr:last-child td {
 .members-section .card-title-row {
   margin-bottom: 18px;
 }
-.members-section .card-title-row .button-row {
-  margin: 0;
+.members-toolbar {
+  display: flex;
+  flex: 0 1 456px;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.members-toolbar > .ui-select {
+  flex: none;
+}
+.members-toolbar > .ui-input {
+  flex: 1;
+  width: auto;
+  min-width: 0;
 }
 .import-conflict {
   border: 1px solid #d7bda5;
@@ -1853,22 +1946,12 @@ tbody tr:last-child td {
     font-size: 10px;
   }
   .attendance-person {
-    grid-template-columns: 24px minmax(0, 1fr) 32px;
-    align-items: start;
-  }
-  .attendance-person > .person-status {
-    grid-column: 2;
-    grid-row: 2;
-    overflow-wrap: anywhere;
-  }
-  .attendance-person > .ui-button:last-child {
-    grid-column: 3;
-    grid-row: 1 / span 2;
+    column-gap: 8px;
   }
   .agenda-actions > .button-row {
     flex-basis: 100%;
   }
-  .agenda-actions > .button-row:last-child {
+  .agenda-actions > .agenda-batch-controls {
     justify-content: flex-start;
   }
   .agenda-toggle h2 {
@@ -1898,6 +1981,9 @@ tbody tr:last-child td {
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .attendance-row-action.ui-button[data-pressed] {
+    transform: none;
+  }
   *,
   *::before,
   *::after {

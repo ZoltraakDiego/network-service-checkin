@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -56,6 +56,17 @@ describe("ScheduleService", () => {
             .get() as { count: number }
         ).count,
       ).toBe(1);
+
+      const archive = () => String(store.prepare("SELECT source_path FROM schedule_imports WHERE id=?").get(first.importId)!.source_path);
+      await rm(archive());
+      const restored = await service.import(source, "2026-08", "2026-08-01", {
+        attendanceMode: "lenient",
+        lateThresholdMinutes: 15,
+        latePenaltyPoints: 1,
+      });
+      expect(restored.importId).toBe(first.importId);
+      expect(restored.duplicate).toBe(true);
+      expect(await readFile(archive())).toEqual(await readFile(source));
 
       // Simulate an incomplete legacy import. Normal v4 deletes are protected by the source snapshot FK.
       store

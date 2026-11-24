@@ -117,5 +117,5 @@ it("快照捕获后的实际考勤变化不会改变本批 Excel 或保存的统
     ),
   );
   expect(snapshot.dashboard.metrics.paidMinutes).toBe(75);
-  expect(service.preview(draft).snapshot.metrics.paidMinutes).toBe(0);
+  expect((await service.preview(draft)).snapshot.metrics.paidMinutes).toBe(0);
 });

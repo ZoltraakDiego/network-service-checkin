@@ -16,12 +16,12 @@ import PizZip from "pizzip";
 import {
   AlignmentType,
   Document,
-  HeadingLevel,
   PageOrientation,
   Packer,
   Paragraph,
   Table,
   TableCell,
+  TableLayoutType,
   TableRow,
   TextRun,
   WidthType,
@@ -45,7 +45,7 @@ import {
   suggestedAttendanceScore,
   validateScore,
 } from "../../domain/report";
-import { hoursLabel } from "../../domain/time";
+import { hoursLabel, parseTimeToMinutes } from "../../domain/time";
 import { DatabaseStore } from "../database";
 import { DashboardService } from "./dashboard-service";
 import { MemberService } from "./member-service";
@@ -56,22 +56,11 @@ const TEMPLATE_NAMES: Partial<Record<ReportFileKey, string>> = {
   workReport: "[mouth]月工作报表-网络中心-[name].docx",
   performance: "[mouth]月绩效考核表网络中心[name][yyyymmdd].docx",
   timeRecord: "网络中心[mouth]月工时记录表.xlsx",
-  schedule: "网络中心[mouth]月排班表.docx",
   wageAssessment: "网络中心月工资考核表 --[mouth]月 .docx",
 };
 
 const DOCX_MIME =
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-
-type ScheduleLine = {
-  shiftId: string;
-  date: string;
-  kind: "desk" | "maintenance" | "weekend";
-  label: string;
-  startTime: string;
-  endTime: string;
-  people: string[];
-};
 
 function xmlDecode(value: string): string {
   return value
@@ -91,6 +80,16 @@ function xmlEncode(value: string): string {
     .replace(/'/g, "&apos;");
 }
 
+function wordText(value: string, opening = "<w:t>"): string {
+  const open = opening.includes("xml:space=")
+    ? opening
+    : opening.replace(/>$/, ' xml:space="preserve">');
+  return value
+    .split(/\r\n?|\n/)
+    .map((line) => `${open}${xmlEncode(line)}</w:t>`)
+    .join("<w:br/>");
+}
+
 function replaceTextNodes(
   fragment: string,
   transform: (value: string) => string,
@@ -99,14 +98,14 @@ function replaceTextNodes(
   const matches = [...fragment.matchAll(expression)];
   if (matches.length === 0) return fragment;
   const original = matches.map((match) => xmlDecode(match[2] ?? "")).join("");
-  const replacement = transform(original);
+  const replacement = transform(original).replace(/\r\n?/g, "\n");
   if (replacement === original) return fragment;
   const lengths = matches.map((match) => xmlDecode(match[2] ?? "").length);
   let cursor = 0;
   let matchIndex = 0;
   return fragment.replace(
     expression,
-    (_whole, open: string, _text: string, close: string) => {
+    (_whole, open: string) => {
       const length =
         matchIndex === matches.length - 1
           ? replacement.length - cursor
@@ -114,7 +113,7 @@ function replaceTextNodes(
       const part = replacement.slice(cursor, cursor + Math.max(0, length));
       cursor += Math.max(0, length);
       matchIndex += 1;
-      return `${open}${xmlEncode(part)}${close}`;
+      return wordText(part, open);
     },
   );
 }
@@ -146,7 +145,17 @@ function setCellText(rowXml: string, cellIndex: number, value: string): string {
   const cells = [...rowXml.matchAll(/<w:tc\b[\s\S]*?<\/w:tc>/g)];
   const cell = cells[cellIndex];
   if (!cell || cell.index === undefined) return rowXml;
-  const updated = replaceTextNodes(cell[0], () => value);
+  const cellXml = cell[0];
+  const run = `<w:r>${wordText(value)}</w:r>`;
+  const updated = /<w:t\b[^>]*>[\s\S]*?<\/w:t>/.test(cellXml)
+    ? replaceTextNodes(cellXml, () => value)
+    : value
+      ? cellXml.replace(/<w:p\b[^>]*\/>|<\/w:p>/, (paragraph) =>
+          paragraph === "</w:p>"
+            ? run + paragraph
+            : `${paragraph.slice(0, -2)}>${run}</w:p>`,
+        )
+      : cellXml;
   return (
     rowXml.slice(0, cell.index) +
     updated +
@@ -159,31 +168,28 @@ function replaceRepeatedRows(
   marker: string,
   values: string[][],
 ): string {
-  const rows = [...xml.matchAll(/<w:tr\b[\s\S]*?<\/w:tr>/g)].filter((row) =>
+  const rowPattern = /<w:tr\b[\s\S]*?<\/w:tr>/g;
+  const rows = [...xml.matchAll(rowPattern)].filter((row) =>
     visibleText(row[0]).includes(marker),
   );
   if (rows.length === 0) throw new Error(`模板中未找到动态行标记 ${marker}`);
-  const first = rows[0];
-  const last = rows[rows.length - 1];
-  if (!first || !last || first.index === undefined || last.index === undefined)
-    throw new Error("模板动态行定位失败");
-  const generated = values.map((cells, index) => {
-    let row = rows[Math.min(index, rows.length - 1)]?.[0] ?? first[0];
-    cells.forEach((value, cellIndex) => {
-      row = setCellText(row, cellIndex, value);
-    });
-    return row;
+  let index = 0;
+  return xml.replace(rowPattern, (row) => {
+    if (!visibleText(row).includes(marker)) return row;
+    const start = index++;
+    const end = index === rows.length ? values.length : index;
+    return values.slice(start, end)
+      .map((cells) => cells.reduce(
+        (filled, value, cellIndex) => setCellText(filled, cellIndex, value),
+        row,
+      ))
+      .join("");
   });
-  return (
-    xml.slice(0, first.index) +
-    generated.join("") +
-    xml.slice(last.index + last[0].length)
-  );
 }
 
-function chineseDate(value: string): string {
+function chineseDate(value: string, spaced = false): string {
   const [year, month, day] = value.split("-").map(Number);
-  return `${year}年${month}月${day}日`;
+  return spaced ? `${year} 年 ${month} 月 ${day} 日` : `${year}年${month}月${day}日`;
 }
 
 function scoreFor(
@@ -222,66 +228,124 @@ function workloadFor(
   return `${hoursLabel(summary?.totalMinutes ?? 0)}h`;
 }
 
-function excelCellText(value: ExcelJS.CellValue): string {
+function excelCellText(value: ExcelJS.CellValue, numberFormat?: string): string {
   if (value === null || value === undefined) return "";
-  if (value instanceof Date) return value.toLocaleDateString("zh-CN");
+  if (value instanceof Date) {
+    const iso = value.toISOString();
+    return numberFormat && /h/i.test(numberFormat) && !/[yd]/i.test(numberFormat)
+      ? iso.slice(11, 16)
+      : iso.slice(0, 10);
+  }
+  if (typeof value === "number") {
+    const decimals = /^0\.(0+)$/.exec(numberFormat ?? "")?.[1];
+    return decimals ? value.toFixed(decimals.length) : String(value);
+  }
   if (typeof value === "object") {
     if ("richText" in value)
       return value.richText.map((part) => part.text).join("");
     if ("text" in value) return String(value.text);
-    if ("result" in value)
-      return value.result === undefined ? "" : String(value.result);
+    if ("result" in value) return excelCellText(value.result, numberFormat);
   }
   return String(value);
 }
 
-function worksheetRows(worksheet: ExcelJS.Worksheet): string[][] {
+const SCHEDULE_PAGE_MARGIN = 720;
+const SCHEDULE_TABLE_WIDTH = 16838 - SCHEDULE_PAGE_MARGIN * 2;
+
+function worksheetArea(worksheet: ExcelJS.Worksheet) {
+  const printRange = worksheet.pageSetup.printArea?.split("&&")[0]?.replace(/\$/g, "");
+  const printCells = /^[A-Z]{1,3}\d+:[A-Z]{1,3}\d+$/i.test(printRange ?? "")
+    ? printRange!.split(":").map((address) => worksheet.getCell(address).fullAddress)
+    : [];
+  const [printStart, printEnd] = printCells;
+  const merges = new Map(worksheet.model.merges.map((range) => {
+    const [start, end] = range.split(":");
+    return [start, worksheet.getCell(end!).fullAddress] as const;
+  }));
+  let firstRow = Infinity;
+  let firstColumn = Infinity;
   let lastRow = 0;
   let lastColumn = 0;
   worksheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
-    lastRow = Math.max(lastRow, rowNumber);
-    row.eachCell({ includeEmpty: false }, (_cell, columnNumber) => {
-      lastColumn = Math.max(lastColumn, columnNumber);
+    if (row.hidden || rowNumber < (printStart?.row ?? 1) ||
+        rowNumber > (printEnd?.row ?? Infinity)) return;
+    row.eachCell({ includeEmpty: false }, (cell, columnNumber) => {
+      if (
+        columnNumber < (printStart?.col ?? 1) ||
+        columnNumber > (printEnd?.col ?? Infinity) ||
+        worksheet.getColumn(columnNumber).hidden ||
+        cell.type === ExcelJS.ValueType.Merge ||
+        !excelCellText(cell.value, cell.numFmt).trim()
+      ) return;
+      const end = merges.get(cell.address);
+      firstRow = Math.min(firstRow, rowNumber);
+      firstColumn = Math.min(firstColumn, columnNumber);
+      lastRow = Math.max(lastRow, end?.row ?? rowNumber);
+      lastColumn = Math.max(lastColumn, end?.col ?? columnNumber);
     });
   });
-  if (lastRow === 0 || lastColumn === 0) return [];
-  const rows: string[][] = [];
-  for (let rowNumber = 1; rowNumber <= Math.min(lastRow, 300); rowNumber += 1) {
-    const values = Array.from(
-      { length: Math.min(lastColumn, 30) },
-      (_, index) =>
-        excelCellText(worksheet.getCell(rowNumber, index + 1).value),
-    );
-    if (values.some((value) => value.trim())) rows.push(values);
-  }
-  return rows;
+  if (!lastRow) return null;
+  lastRow = Math.min(lastRow, printEnd?.row ?? Infinity);
+  lastColumn = Math.min(lastColumn, printEnd?.col ?? Infinity);
+
+  const rows = Array.from({ length: lastRow - firstRow + 1 }, (_, index) => firstRow + index)
+    .filter((row) => !worksheet.getRow(row).hidden);
+  const columns = Array.from({ length: lastColumn - firstColumn + 1 }, (_, index) => firstColumn + index)
+    .filter((column) => !worksheet.getColumn(column).hidden);
+  return { worksheet, rows, columns, merges };
 }
 
-function tableCell(text: string, bold = false): TableCell {
-  return new TableCell({
-    children: [
-      new Paragraph({
-        alignment: AlignmentType.CENTER,
-        children: [
-          new TextRun({ text, bold, font: "Microsoft YaHei", size: 20 }),
-        ],
-      }),
-    ],
-  });
-}
+type WorksheetArea = NonNullable<ReturnType<typeof worksheetArea>>;
 
-function wordTable(headers: string[], rows: string[][]): Table {
+function worksheetTable({ worksheet, rows, columns, merges }: WorksheetArea): Table {
+  const weights = columns.map((column) => Math.max(1, worksheet.getColumn(column).width ?? 12));
+  const totalWeight = weights.reduce((total, width) => total + width, 0);
+  const widths = weights.map((width) => Math.floor(SCHEDULE_TABLE_WIDTH * width / totalWeight));
+  const visibleRows = new Set(rows);
+  const visibleColumns = new Set(columns);
+
   return new Table({
-    width: { size: 100, type: WidthType.PERCENTAGE },
-    rows: [
-      new TableRow({
-        children: headers.map((header) => tableCell(header, true)),
-        tableHeader: true,
+    layout: TableLayoutType.FIXED,
+    width: { size: SCHEDULE_TABLE_WIDTH, type: WidthType.DXA },
+    columnWidths: widths,
+    margins: { top: 30, bottom: 30, left: 50, right: 50 },
+    rows: rows.map((row) => new TableRow({
+      children: columns.flatMap((column, index) => {
+        const cell = worksheet.getCell(row, column);
+        const merged = cell.type === ExcelJS.ValueType.Merge;
+        if (
+          merged && visibleRows.has(cell.master.fullAddress.row) &&
+          visibleColumns.has(cell.master.fullAddress.col)
+        ) return [];
+        const end = merges.get(cell.address);
+        const rowSpan = end ? rows.filter((r) => r >= row && r <= end.row).length : 1;
+        const columnSpan = end ? columns.filter((c) => c >= column && c <= end.col).length : 1;
+        const rgb = cell.fill?.type === "pattern" && cell.fill.pattern === "solid"
+          ? cell.fill.fgColor?.argb?.slice(-6)
+          : undefined;
+        const value = merged ? "" : excelCellText(cell.value, cell.numFmt);
+        const width = widths.slice(index, index + columnSpan)
+          .reduce((total, columnWidth) => total + columnWidth, 0);
+        return [new TableCell({
+          rowSpan,
+          columnSpan,
+          width: { size: width, type: WidthType.DXA },
+          shading: rgb ? { fill: rgb } : undefined,
+          children: [new Paragraph({
+            alignment: cell.alignment?.horizontal === "left" || value.includes("\n")
+              ? AlignmentType.LEFT : AlignmentType.CENTER,
+            spacing: { after: 0, before: 0 },
+            children: value.split(/\r\n?|\n/).map((text, line) => new TextRun({
+              text,
+              break: line > 0 ? 1 : undefined,
+              bold: cell.font?.bold,
+              font: "Microsoft YaHei",
+              size: columns.length > 9 ? 16 : 18,
+            })),
+          })],
+        })];
       }),
-      ...rows.map(
-        (row) => new TableRow({ children: row.map((cell) => tableCell(cell)) }),
-      ),
-    ],
+    })),
   });
 }
 
@@ -341,8 +405,13 @@ export class ReportService {
     return this.getDraft(draft.year, draft.month);
   }
 
-  preview(draft: ReportDraft): ReportPreview {
+  async preview(draft: ReportDraft): Promise<ReportPreview> {
+    return (await this.preparePreview(draft)).preview;
+  }
+
+  private async preparePreview(draft: ReportDraft) {
     this.validateDraft(draft);
+    const dataRevision = this.store.dataRevision();
     const snapshot = this.dashboard.snapshot({
       startDate: draft.startDate,
       endDate: draft.endDate,
@@ -350,8 +419,9 @@ export class ReportService {
     });
     const members = this.reportMembers(snapshot);
     const names = reportFileNames(draft);
-    const schedule = this.scheduleLines(draft.startDate, draft.endDate);
-    const warnings = this.buildWarnings(snapshot, members, schedule, draft);
+    const schedule = await this.readScheduleArea(draft);
+    const warnings = this.buildWarnings(snapshot, members, draft);
+    if (schedule.warning) warnings.push(schedule.warning);
     const files: ReportFilePreview[] = [
       {
         key: "workReport",
@@ -441,10 +511,10 @@ export class ReportService {
         key: "schedule",
         fileName: names.schedule,
         type: "docx",
-        title: `${draft.month}月排班表`,
+        title: "正式排班表",
         paragraphs: [],
-        tables: [this.schedulePreview(schedule)],
-        warnings: schedule.length === 0 ? ["统计范围内没有正式排班"] : [],
+        tables: schedule.area ? [this.schedulePreview(schedule.area)] : [],
+        warnings: schedule.warning ? [schedule.warning] : [],
       },
       {
         key: "wageAssessment",
@@ -485,13 +555,14 @@ export class ReportService {
         warnings: [],
       },
     ];
-    return {
+    const preview: ReportPreview = {
       files,
       snapshot,
       warnings,
       draftRevision: draft.revision ?? 0,
-      dataRevision: this.store.dataRevision(),
+      dataRevision,
     };
+    return { preview, schedule };
   }
 
   async export(
@@ -640,7 +711,7 @@ export class ReportService {
   private async exportFrozen(draft: ReportDraft): Promise<ExportResult> {
     if (!draft.outputDirectory) throw new Error("请先选择输出目录");
     await access(draft.outputDirectory);
-    const preview = this.preview(draft);
+    const { preview, schedule } = await this.preparePreview(draft);
     const batchId = randomUUID();
     const batchDirectory = await this.createBatchDirectory(draft);
     const selected = new Set(draft.selectedFiles);
@@ -661,9 +732,10 @@ export class ReportService {
           );
         else if (file.key === "timeRecord")
           await this.buildTimeRecord(preview.snapshot, outputPath);
-        else if (file.key === "schedule")
-          await this.buildScheduleReport(draft, outputPath);
-        else await this.buildWageReport(draft, preview.snapshot, outputPath);
+        else if (file.key === "schedule") {
+          if (!schedule.area) throw new Error(schedule.warning);
+          await this.buildScheduleReport(schedule.area, outputPath);
+        } else await this.buildWageReport(draft, preview.snapshot, outputPath);
         await this.validateGeneratedFile(outputPath, file.type);
         files.push({
           key: file.key,
@@ -773,16 +845,16 @@ export class ReportService {
     };
   }
 
-  private schedulePreview(schedule: ScheduleLine[]): PreviewTable {
+  private schedulePreview({ worksheet, rows, columns }: WorksheetArea): PreviewTable {
     return {
-      title: "正式排班",
-      headers: ["日期", "类型", "时间", "原排班人员"],
-      rows: schedule.map((line) => [
-        line.date,
-        line.label,
-        `${line.startTime}-${line.endTime}`,
-        line.people.join("、"),
-      ]),
+      title: "原始排班表",
+      headers: [],
+      rows: rows.map((row) => columns.map((column) => {
+        const cell = worksheet.getCell(row, column);
+        return cell.type === ExcelJS.ValueType.Merge
+          ? ""
+          : excelCellText(cell.value, cell.numFmt);
+      })),
     };
   }
 
@@ -796,7 +868,6 @@ export class ReportService {
   private buildWarnings(
     snapshot: DashboardSnapshot,
     members: Member[],
-    schedule: ScheduleLine[],
     draft: ReportDraft,
   ): string[] {
     const warnings: string[] = [];
@@ -805,7 +876,6 @@ export class ReportService {
       warnings.push(
         `有 ${snapshot.metrics.manualUnjudgedCount} 条人工补记未判定迟到`,
       );
-    if (schedule.length === 0) warnings.push("统计范围内没有有效正式排班");
     const incomplete = members.filter(
       (member) => !member.college || !member.role || !member.phone,
     );
@@ -816,90 +886,33 @@ export class ReportService {
     return warnings;
   }
 
-  private formalImports(
-    startDate: string,
-    endDate: string,
-  ): Array<{
-    id: string;
-    source_path: string;
-    source_name: string;
-    imported_at: string;
-    month: string;
-    effective_date: string;
+  private async readScheduleArea(draft: ReportDraft): Promise<{
+    area: WorksheetArea | null;
+    warning?: string;
   }> {
-    const rows = this.store
+    const month = `${draft.year}-${String(draft.month).padStart(2, "0")}`;
+    const source = this.store
       .prepare(
-        "SELECT id,source_path,source_name,imported_at,month,effective_date FROM schedule_imports WHERE source_type='file' AND month BETWEEN ? AND ? AND effective_date<=? ORDER BY imported_at DESC,rowid DESC",
+        `SELECT source_path
+         FROM schedule_imports
+         WHERE source_type = 'file' AND month BETWEEN ? AND ? AND effective_date <= ?
+         ORDER BY (month = ?) DESC, imported_at DESC, rowid DESC LIMIT 1`,
       )
-      .all(startDate.slice(0, 7), endDate.slice(0, 7), endDate) as Array<{
-      id: string;
-      source_path: string;
-      source_name: string;
-      imported_at: string;
-      month: string;
-      effective_date: string;
-    }>;
-    const chosen = new Set<string>();
-    // Find sources by formal effective date, independently of single-occurrence edits/cancellations.
-    for (const row of rows) {
-      const begin = [startDate, row.effective_date, row.month + "-01"]
-        .sort()
-        .at(-1)!;
-      const later = rows
-        .slice(0, rows.indexOf(row))
-        .filter((r) => r.month === row.month);
-      if (begin <= endDate && !later.some((r) => r.effective_date <= begin))
-        chosen.add(row.id);
+      .get(draft.startDate.slice(0, 7), draft.endDate.slice(0, 7), draft.endDate, month) as
+      | { source_path: string }
+      | undefined;
+    if (!source) return { area: null, warning: "统计范围内没有导入正式排班 Excel" };
+    try {
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.readFile(source.source_path);
+      const worksheet = workbook.worksheets[0];
+      const area = worksheet ? worksheetArea(worksheet) : null;
+      return area
+        ? { area }
+        : { area: null, warning: "正式排班 Excel 首个工作表没有可复制的内容" };
+    } catch {
+      return { area: null, warning: "正式排班 Excel 无法读取，请重新导入源文件" };
     }
-    return rows.filter((row) => chosen.has(row.id)).reverse();
-  }
-  private scheduleLines(startDate: string, endDate: string): ScheduleLine[] {
-    this.store.captureSources();
-    const imports = this.formalImports(startDate, endDate);
-    const lines: ScheduleLine[] = [];
-    for (const source of imports) {
-      const version = this.store
-        .prepare(
-          "SELECT payload_json FROM formal_schedule_versions WHERE import_id=?",
-        )
-        .get(source.id) as { payload_json: string } | undefined;
-      const raw = version
-        ? (JSON.parse(version.payload_json) as Array<Record<string, unknown>>)
-        : (
-            this.store
-              .prepare(
-                "SELECT payload_json FROM shift_sources WHERE import_id=? AND source_active=1 ORDER BY shift_id",
-              )
-              .all(source.id) as Array<{ payload_json: string }>
-          ).map((r) => JSON.parse(r.payload_json) as Record<string, unknown>);
-      for (const [index, d] of raw.entries()) {
-        const date = String(d.date);
-        const winner = imports
-          .filter(
-            (s) => s.month === date.slice(0, 7) && s.effective_date <= date,
-          )
-          .at(-1);
-        if (date < startDate || date > endDate || winner?.id !== source.id)
-          continue;
-        lines.push({
-          shiftId: String(d.id ?? source.id + "-" + index),
-          date,
-          kind: d.kind as ScheduleLine["kind"],
-          label: String(d.label),
-          startTime: String(d.startTime),
-          endTime: String(d.endTime),
-          people: (
-            d.people as Array<string | null | { name: string | null }>
-          ).map((p) => (typeof p === "string" ? p : (p?.name ?? "空位"))),
-        });
-      }
-    }
-    return lines.sort(
-      (a, b) =>
-        a.date.localeCompare(b.date) ||
-        a.startTime.localeCompare(b.startTime) ||
-        a.kind.localeCompare(b.kind),
-    );
   }
 
   private async templateManifest(): Promise<
@@ -1089,13 +1102,19 @@ export class ReportService {
         ];
       }),
     );
+    xml = xml.replace(/<w:p\b[\s\S]*?<\/w:p>/g, (paragraph) => {
+      const text = visibleText(paragraph).trim();
+      if (text === "备注：加班情况" || text === "[name]:[hours]") return "";
+      return text === "第1页（共1页）"
+        ? replaceTextNodes(paragraph, () => "第1页")
+        : paragraph;
+    });
     xml = replaceTokens(xml, {
-      "[name]:[hours]": "无",
       "[year]": String(draft.year),
       "[mm]": String(draft.month),
       "[mouth]": String(draft.month),
-      "[begin:yyyy 年 mm 月 dd 日]": chineseDate(draft.startDate),
-      "[end:yyyy 年 mm 月 dd 日]": chineseDate(draft.endDate),
+      "[begin:yyyy 年 mm 月 dd 日]": chineseDate(draft.startDate, true),
+      "[end:yyyy 年 mm 月 dd 日]": chineseDate(draft.endDate, true),
       "[mm月dd日]": `${Number(draft.fillDate.slice(5, 7))}月${Number(draft.fillDate.slice(8, 10))}日`,
       "[name]": draft.filler,
     });
@@ -1165,14 +1184,18 @@ export class ReportService {
       memberRecords.slice(0, dataRows * 2).forEach((record, recordIndex) => {
         const rowNumber = 3 + Math.floor(recordIndex / 2);
         const offset = recordIndex % 2 === 0 ? 0 : 4;
-        summary.getCell(rowNumber, startColumn + offset).value = record.date;
-        summary.getCell(rowNumber, startColumn + offset + 1).value =
-          record.startTime;
-        summary.getCell(rowNumber, startColumn + offset + 2).value =
-          record.endTime;
+        const dateCell = summary.getCell(rowNumber, startColumn + offset);
+        dateCell.value = new Date(`${record.date}T00:00:00Z`);
+        dateCell.style = { ...dateCell.style, numFmt: "m/d" };
+        const startCell = summary.getCell(rowNumber, startColumn + offset + 1);
+        startCell.value = parseTimeToMinutes(record.startTime) / 1440;
+        startCell.style = { ...startCell.style, numFmt: "h:mm" };
+        const endCell = summary.getCell(rowNumber, startColumn + offset + 2);
+        endCell.value = parseTimeToMinutes(record.endTime) / 1440;
+        endCell.style = { ...endCell.style, numFmt: "h:mm" };
         const hoursCell = summary.getCell(rowNumber, startColumn + offset + 3);
         hoursCell.value = record.paidMinutes / 60;
-        hoursCell.numFmt = '0.##"h"';
+        hoursCell.style = { ...hoursCell.style, numFmt: '0.##"h"' };
       });
     }
     summary.views = [{ state: "frozen", ySplit: 2 }];
@@ -1195,8 +1218,9 @@ export class ReportService {
       "计薪工时（h）",
     ]);
     for (const record of records) {
+      const punch = record.punchTime ? new Date(record.punchTime) : null;
       details.addRow([
-        record.date,
+        new Date(`${record.date}T00:00:00Z`),
         record.label,
         record.workType === "overtime" ? "加班" : "正式班",
         record.slotRole === "staff"
@@ -1204,11 +1228,12 @@ export class ReportService {
           : record.slotRole === "overtime"
             ? "加班人员"
             : "负责人",
-        record.startTime,
-        record.endTime,
+        parseTimeToMinutes(record.startTime) / 1440,
+        parseTimeToMinutes(record.endTime) / 1440,
         record.scheduledMemberName ?? "空位",
         record.actualMemberName,
-        record.punchTime ? new Date(record.punchTime) : "",
+        // Excel serial dates have no time zone. Store the local clock time.
+        punch ? new Date(punch.getTime() - punch.getTimezoneOffset() * 60_000) : "",
         record.workType === "overtime"
           ? "不参与迟到"
           : record.lateStatus === "late"
@@ -1246,110 +1271,32 @@ export class ReportService {
       fitToHeight: 0,
     };
     details.pageSetup.printArea = `A1:L${details.rowCount}`;
+    details.getColumn(1).numFmt = "yyyy-mm-dd";
+    details.getColumn(5).numFmt = "h:mm";
+    details.getColumn(6).numFmt = "h:mm";
     details.getColumn(9).numFmt = "yyyy-mm-dd hh:mm";
     await workbook.xlsx.writeFile(outputPath);
   }
 
   private async buildScheduleReport(
-    draft: ReportDraft,
+    area: WorksheetArea,
     outputPath: string,
   ): Promise<void> {
-    const lines = this.scheduleLines(draft.startDate, draft.endDate);
-    const children: Array<Paragraph | Table> = [
-      new Paragraph({
-        heading: HeadingLevel.TITLE,
-        alignment: AlignmentType.CENTER,
-        children: [
-          new TextRun({
-            text: `${draft.year}年${draft.month}月网络中心服务小组排班表`,
-            font: "Microsoft YaHei",
-            bold: true,
-          }),
-        ],
-      }),
-    ];
-    let pastedWorksheetCount = 0;
-    const sources = this.formalImports(draft.startDate, draft.endDate);
-    for (const source of sources) {
-      try {
-        const workbook = new ExcelJS.Workbook();
-        await workbook.xlsx.readFile(source.source_path);
-        for (const worksheet of workbook.worksheets) {
-          const rows = worksheetRows(worksheet);
-          if (rows.length === 0) continue;
-          children.push(
-            new Paragraph({
-              heading: HeadingLevel.HEADING_2,
-              children: [
-                new TextRun({
-                  text:
-                    sources.length > 1
-                      ? `${source.source_name} · ${worksheet.name}`
-                      : worksheet.name,
-                  font: "Microsoft YaHei",
-                  bold: true,
-                }),
-              ],
-            }),
-            wordTable(rows[0]!, rows.slice(1)),
-          );
-          pastedWorksheetCount += 1;
-        }
-      } catch {
-        // 原始文件不可读时，下面使用数据库中的正式排班生成等价表格。
-      }
-    }
-    if (pastedWorksheetCount === 0) {
-      const sections = (["desk", "maintenance", "weekend"] as const).map(
-        (kind) => ({
-          title:
-            kind === "desk"
-              ? "工作日坐班"
-              : kind === "maintenance"
-                ? "维修班"
-                : "周末坐班",
-          rows: lines.filter((line) => line.kind === kind),
-        }),
-      );
-      for (const section of sections) {
-        if (section.rows.length === 0) continue;
-        children.push(
-          new Paragraph({
-            heading: HeadingLevel.HEADING_2,
-            children: [
-              new TextRun({
-                text: section.title,
-                font: "Microsoft YaHei",
-                bold: true,
-              }),
-            ],
-          }),
-          wordTable(
-            ["日期", "星期", "时间", "负责人"],
-            section.rows.map((line) => [
-              line.date,
-              `星期${["日", "一", "二", "三", "四", "五", "六"][new Date(`${line.date}T00:00:00`).getDay()]}`,
-              `${line.startTime}-${line.endTime}`,
-              line.people.join("、"),
-            ]),
-          ),
-        );
-      }
-    }
     const document = new Document({
       sections: [
         {
           properties: {
             page: {
-              size: {
-                width: 16838,
-                height: 11906,
-                orientation: PageOrientation.LANDSCAPE,
+              size: { width: 11906, height: 16838, orientation: PageOrientation.LANDSCAPE },
+              margin: {
+                top: SCHEDULE_PAGE_MARGIN,
+                bottom: SCHEDULE_PAGE_MARGIN,
+                left: SCHEDULE_PAGE_MARGIN,
+                right: SCHEDULE_PAGE_MARGIN,
               },
-              margin: { top: 720, bottom: 720, left: 720, right: 720 },
             },
           },
-          children,
+          children: [worksheetTable(area)],
         },
       ],
     });

@@ -162,7 +162,7 @@ export function DataPage({
           <h2>
             成员资料 <small>{members.length} 人</small>
           </h2>
-          <div className="button-row">
+          <div className="members-toolbar">
             <AppSelect
               aria-label="成员状态"
               value={memberStatus}

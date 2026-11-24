@@ -66,7 +66,7 @@ const packagedUpdate = yaml.load(
   ),
 );
 assert.equal(packagedUpdate.provider, "github");
-assert.equal(packagedUpdate.owner, "diego20050818");
+assert.equal(packagedUpdate.owner, "ZoltraakDiego");
 assert.equal(packagedUpdate.repo, "network-service-checkin");
 
 // Include the current working tree, including newly implemented files. Exclude

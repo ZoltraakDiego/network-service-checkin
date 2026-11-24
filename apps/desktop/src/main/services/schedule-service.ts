@@ -56,9 +56,9 @@ export class ScheduleService {
       throw new Error("源文件已变化，请重新预览");
     const duplicate = this.store
       .prepare(
-        "SELECT id,source_name FROM schedule_imports WHERE source_sha256=? AND month=? AND source_type='file'",
+        "SELECT id,source_name,source_path FROM schedule_imports WHERE source_sha256=? AND month=? AND source_type='file'",
       )
-      .get(hash, month) as { id: string; source_name: string } | undefined;
+      .get(hash, month) as { id: string; source_name: string; source_path: string } | undefined;
     const importId = duplicate?.id ?? randomUUID();
     const stamp = new Date().toISOString();
     const definitions = parsed.shifts.filter((s) => s.date >= effectiveDate);
@@ -69,7 +69,9 @@ export class ScheduleService {
       this.scheduleSourceDirectory,
       month + "_" + importId + "_" + basename(filePath),
     );
-    if (!duplicate) {
+    const archived = duplicate ? await readFile(duplicate.source_path).catch(() => null) : null;
+    const needsArchive = !archived || createHash("sha256").update(archived).digest("hex") !== hash;
+    if (needsArchive) {
       await copyFile(filePath, storedPath);
       if (
         createHash("sha256")
@@ -102,6 +104,10 @@ export class ScheduleService {
             stamp,
             JSON.stringify(warnings),
           );
+      else if (needsArchive)
+        this.store
+          .prepare("UPDATE schedule_imports SET source_path=? WHERE id=?")
+          .run(storedPath, importId);
       const old = this.store
         .prepare(
           `SELECT s.id,s.date,s.kind,s.start_time,s.end_time,s.cancelled,src.payload_json,

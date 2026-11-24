@@ -376,8 +376,9 @@ export function AppInput({
   checked,
   disabled,
   className = "",
+  showStepper = false,
   ...props
-}: InputHTMLAttributes<HTMLInputElement>) {
+}: InputHTMLAttributes<HTMLInputElement> & { showStepper?: boolean }) {
   const label =
     props["aria-label"] ??
     props.name ??
@@ -419,7 +420,19 @@ export function AppInput({
           onChange?.(change<HTMLInputElement>(Number.isNaN(n) ? "" : String(n)))
         }
       >
-        <Input className="ui-input" />
+        {showStepper ? (
+          <Group className="ui-number-stepper">
+            <Input className="ui-input" />
+            <Button slot="increment" className="ui-number-step" aria-label={`增加 ${label}`}>
+              <span aria-hidden="true">▴</span>
+            </Button>
+            <Button slot="decrement" className="ui-number-step" aria-label={`减少 ${label}`}>
+              <span aria-hidden="true">▾</span>
+            </Button>
+          </Group>
+        ) : (
+          <Input className="ui-input" />
+        )}
       </NumberField>
     );
   if (type === "time") {

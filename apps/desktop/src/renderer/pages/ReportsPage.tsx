@@ -686,6 +686,7 @@ function PerformanceEditor({
                     <td key={field.key}>
                       <AppInput
                         type="number"
+                        showStepper
                         aria-label={summary.memberName + " " + field.label}
                         min="0"
                         max={field.max}
@@ -871,13 +872,15 @@ function ContentPreview({ file }: { file: ReportFilePreview | null }) {
           <h4>{table.title}</h4>
           <div className="table-scroll">
             <table>
-              <thead>
-                <tr>
-                  {table.headers.map((header) => (
-                    <th key={header}>{header}</th>
-                  ))}
-                </tr>
-              </thead>
+              {table.headers.length > 0 && (
+                <thead>
+                  <tr>
+                    {table.headers.map((header) => (
+                      <th key={header}>{header}</th>
+                    ))}
+                  </tr>
+                </thead>
+              )}
               <tbody>
                 {table.rows.slice(0, 100).map((row, rowIndex) => (
                   <tr key={rowIndex}>

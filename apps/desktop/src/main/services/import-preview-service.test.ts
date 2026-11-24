@@ -117,6 +117,7 @@ it("重导必须处理移动、取消和历史关联；保留原 ID 且正式来
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.readFile(path);
   workbook.worksheets[0]!.getCell("Z50").value = "new import";
+  workbook.worksheets[0]!.getRow(50).hidden = true;
   await workbook.xlsx.writeFile(path);
   const preview = await service.preview(path, options);
   expect(preview.conflicts.map((c) => c.id)).toEqual(
@@ -145,16 +146,13 @@ it("重导必须处理移动、取消和历史关联；保留原 ID 且正式来
   const draft = report.getDraft(2099, 9);
   draft.startDate = "2099-09-01";
   draft.endDate = "2099-09-30";
-  const lines = report.preview(draft).files.find((f) => f.key === "schedule")!
-    .tables[0]!.rows;
-  expect(
-    lines.some(
-      (line) =>
-        line[0] === moving.date &&
-        line[2] === moving.startTime + "-" + moving.endTime,
-    ),
-  ).toBe(true);
-  expect(lines.some((line) => line[0] === "2099-10-01")).toBe(false);
+  const previewFiles = (await report.preview(draft)).files;
+  const cells = previewFiles.find((file) => file.key === "schedule")!.tables[0]!.rows.flat();
+  expect(cells).toContain("08：00–10：00");
+  expect(cells).toContain("工作日坐班");
+  expect(cells).not.toContain(moving.date);
+  expect(cells).not.toContain("2099-10-01");
+  expect(cells).not.toContain("new import");
 });
 it("同名成员不会模糊合并，成员文件重复姓名不能应用", async () => {
   const { service, dir, members } = await setup();

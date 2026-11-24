@@ -177,8 +177,9 @@ export function CheckInPage({
     </div>
   );
 }
-function defaultMember(slot: ShiftSlotView) {
-  return slot.leave?.replacementMemberId ?? slot.scheduledMemberId ?? "";
+function slotAssignment(slot: ShiftSlotView) {
+  const memberId = slot.leave?.replacementMemberId ?? slot.scheduledMemberId ?? "";
+  return { memberId, baseline: `${memberId}:${slot.leave?.id ?? ""}` };
 }
 function ShiftAgenda({
   shift,
@@ -197,12 +198,16 @@ function ShiftAgenda({
 }) {
   const phase = phaseFor(shift, now);
   const [open, setOpen] = useState(phase === "current");
-  const [selection, setSelection] = useState<
-    Record<string, { enabled: boolean; memberId: string; baseline: string }>
+  const [assignments, setAssignments] = useState<
+    Record<string, ReturnType<typeof slotAssignment>>
   >({});
+  const [batchSelection, setBatchSelection] = useState<Set<string> | null>(null);
   const [adding, setAdding] = useState(false);
   const [staff, setStaff] = useState("");
-  const [changing, setChanging] = useState<string | null>(null);
+  const [changing, setChanging] = useState<{
+    slotId: string;
+    memberId: string;
+  } | null>(null);
   const [detail, setDetail] = useState<AttendanceRecordView | null>(null);
   const [history, setHistory] = useState(false);
   const [manual, setManual] = useState(false);
@@ -210,9 +215,10 @@ function ShiftAgenda({
   const command = useCommand(refresh);
   useEffect(() => {
     if (phase === "current") setOpen(true);
+    else setBatchSelection(null);
   }, [phase]);
   useEffect(() => {
-    setSelection((old) =>
+    setAssignments((old) =>
       Object.fromEntries(
         shift.slots
           .filter(
@@ -220,40 +226,36 @@ function ShiftAgenda({
               !s.attendanceId && !(s.leave && !s.leave.replacementMemberId),
           )
           .map((s) => {
-            const baseline = defaultMember(s) + ":" + (s.leave?.id ?? "");
+            const assignment = slotAssignment(s);
             return [
               s.id,
-              old[s.id]?.baseline === baseline
-                ? old[s.id]!
-                : { enabled: false, memberId: defaultMember(s), baseline },
+              old[s.id]?.baseline === assignment.baseline ? old[s.id]! : assignment,
             ];
           }),
       ),
     );
   }, [shift.revision]);
-  const pending = shift.slots.filter(
-    (s) => !s.attendanceId && !(s.leave && !s.leave.replacementMemberId),
-  );
   const activeMemberIds = useMemo(
     () => new Set(members.map((member) => member.id)),
     [members],
   );
-  const selectableSlotIds = new Set(
-    pending.filter((slot) => {
-      const memberId = selection[slot.id]?.memberId ?? defaultMember(slot);
-      return !memberId || activeMemberIds.has(memberId);
-    }).map((slot) => slot.id),
+  const signedMemberIds = new Set(
+    shift.slots.flatMap((slot) =>
+      slot.attendanceId && slot.actualMemberId ? [slot.actualMemberId] : [],
+    ),
   );
-  const selected = useMemo(
-    () =>
-      pending
-        .filter(
-          (s) => selection[s.id]?.enabled &&
-            activeMemberIds.has(selection[s.id]!.memberId),
-        )
-        .map((s) => ({ slotId: s.id, memberId: selection[s.id]!.memberId })),
-    [shift.revision, selection, activeMemberIds],
-  );
+  const signable = shift.slots.flatMap((slot) => {
+    const memberId = (assignments[slot.id] ?? slotAssignment(slot)).memberId;
+    return !slot.attendanceId &&
+      (!slot.leave || slot.leave.replacementMemberId === memberId) &&
+      activeMemberIds.has(memberId) && !signedMemberIds.has(memberId)
+      ? [{ slotId: slot.id, memberId }]
+      : [];
+  });
+  const selected = signable.filter(({ slotId }) => batchSelection?.has(slotId));
+  const signableSlotIds = new Set(signable.map(({ slotId }) => slotId));
+  const showBatch = phase === "current" && batchSelection !== null;
+  const changingSlot = shift.slots.find((slot) => slot.id === changing?.slotId);
   const signed = shift.slots.filter((s) => s.attendanceId).length;
   const exempt = shift.slots.filter(
     (s) => s.leave && !s.leave.replacementMemberId && !s.attendanceId,
@@ -281,6 +283,29 @@ function ShiftAgenda({
         } as AttendanceAction),
       label,
     );
+  }
+  async function savePersonChange() {
+    if (!changing || !changingSlot) return;
+    if (changingSlot.attendanceId) {
+      const result = await action(
+        {
+          type: "correct",
+          recordId: changingSlot.attendanceId,
+          memberId: changing.memberId,
+        },
+        "实际人员已更正",
+      );
+      if (!result) return;
+    } else {
+      setAssignments((previous) => ({
+        ...previous,
+        [changingSlot.id]: {
+          ...slotAssignment(changingSlot),
+          memberId: changing.memberId,
+        },
+      }));
+    }
+    setChanging(null);
   }
   async function remove(slot: ShiftSlotView) {
     if (slot.attendanceId) {
@@ -316,7 +341,10 @@ function ShiftAgenda({
             variant="quiet"
             className="agenda-toggle"
             aria-expanded={open}
-            onClick={() => setOpen(!open)}
+            onClick={() => {
+              if (open) setBatchSelection(null);
+              setOpen(!open);
+            }}
           >
             <span aria-hidden="true">{open ? "⌄" : "›"}</span>
             <h2>{shift.workType === "overtime" ? "加班" : shift.label}</h2>
@@ -378,54 +406,76 @@ function ShiftAgenda({
                 const exempt = Boolean(
                   slot.leave && !slot.leave.replacementMemberId,
                 );
-                const state = selection[slot.id] ?? {
-                  enabled: false,
-                  memberId: defaultMember(slot),
-                  baseline: "",
-                };
-                const inactiveMember =
-                  Boolean(state.memberId) && !activeMemberIds.has(state.memberId);
+                const memberId = (assignments[slot.id] ?? slotAssignment(slot))
+                  .memberId;
+                const personName =
+                  (already
+                    ? slot.actualMemberName
+                    : members.find((member) => member.id === memberId)?.name) ??
+                  slot.leave?.replacementMemberName ??
+                  slot.scheduledMemberName ??
+                  "待选人员";
+                const canSign = signableSlotIds.has(slot.id);
+                const removable = slot.source === "manual" && slot.role === "staff";
+                const signedTime = slot.punchTime
+                  ? ` ${formatLocalTime(new Date(slot.punchTime))}`
+                  : "";
+                const status = already
+                  ? `已签到${signedTime}`
+                  : exempt
+                    ? "请假豁免"
+                    : phase === "ended"
+                      ? "未到岗"
+                      : phase === "upcoming"
+                        ? "等待开班"
+                        : memberId && !activeMemberIds.has(memberId)
+                          ? "人员已停用"
+                          : signedMemberIds.has(memberId)
+                            ? "此人已在本班签到"
+                            : "";
+                const statusClass = already
+                  ? "success-text"
+                  : phase === "ended" && !exempt
+                    ? "danger-text"
+                    : "muted-value";
                 return (
                   <div
-                    className={`attendance-person ${already ? "signed" : ""}`}
+                    className={`attendance-person${showBatch ? " batch" : ""}`}
                     key={slot.id}
                   >
-                    {already ? (
-                      <span
-                        className="signed-mark attendance-check-pop"
-                        aria-label="已签到"
-                      >
-                        ✓
-                      </span>
-                    ) : exempt ? (
-                      <span className="exempt-mark" aria-label="请假豁免">
-                        —
-                      </span>
-                    ) : (
+                    {showBatch && !already && !exempt && (
                       <AppInput
                         type="checkbox"
-                        aria-label={`选择 ${slot.scheduledMemberName ?? "空位"} 签到`}
-                        checked={state.enabled && !inactiveMember}
-                        disabled={
-                          phase !== "current" || command.pending || inactiveMember
-                        }
-                        onChange={(e) =>
-                          setSelection({
-                            ...selection,
-                            [slot.id]: { ...state, enabled: e.target.checked },
-                          })
-                        }
+                        aria-label={`选择 ${personName} 签到`}
+                        checked={canSign && Boolean(batchSelection?.has(slot.id))}
+                        disabled={!canSign || command.pending}
+                        onChange={({ target: { checked } }) => {
+                          setBatchSelection((previous) => {
+                            if (!previous) return previous;
+                            const next = new Set(previous);
+                            if (checked) next.add(slot.id);
+                            else next.delete(slot.id);
+                            return next;
+                          });
+                        }}
                       />
                     )}
                     <div className="person-label">
-                      <strong>
-                        {already
-                          ? slot.actualMemberName
-                          : (members.find((m) => m.id === state.memberId)
-                              ?.name ??
-                            slot.scheduledMemberName ??
-                            "待选人员")}
-                      </strong>
+                      <div className="person-name-line">
+                        {already && (
+                          <span className="signed-mark attendance-check-pop" aria-hidden="true">
+                            ✓
+                          </span>
+                        )}
+                        <strong key={personName} className="attendance-person-name">
+                          {personName}
+                        </strong>
+                        {status && (
+                          <span className={`person-status ${statusClass}`}>
+                            {status}
+                          </span>
+                        )}
+                      </div>
                       <small>
                         {slot.role === "responsible"
                           ? "负责人"
@@ -433,82 +483,88 @@ function ShiftAgenda({
                             ? "加班人员"
                             : "办公人员"}
                         {slot.scheduledMemberName &&
+                          slot.scheduledMemberName !== personName &&
                           ` · 原排班 ${slot.scheduledMemberName}`}
-                        {slot.leave?.replacementMemberName &&
-                          ` · 代班 ${slot.leave.replacementMemberName}`}
+                        {slot.leave?.replacementMemberId && " · 已安排代班"}
                       </small>
                     </div>
-                    <span
-                      className={`person-status ${
-                        already
-                          ? "success-text"
-                          : exempt
-                            ? "muted-value"
-                            : phase === "ended"
-                              ? "danger-text"
-                              : "muted-value"
-                      }`}
-                    >
-                      {already
-                        ? `已签到 ${slot.punchTime ? new Date(slot.punchTime).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false }) : ""}`
-                        : exempt
-                          ? "请假豁免"
-                          : phase === "ended"
-                            ? "未到岗"
-                            : inactiveMember
-                              ? "人员已停用"
-                              : phase === "current"
-                                ? "待签到"
-                                : "等待开班"}
-                    </span>
-                    <ActionMenu
-                      label={`${slot.scheduledMemberName ?? "席位"}的操作`}
-                      items={[
-                        ...(already
-                          ? [
-                              {
-                                id: "detail",
-                                label: "更正或撤销签到",
-                                action: () => {
-                                  const r = records.find(
-                                    (r) => r.id === slot.attendanceId,
-                                  );
-                                  if (r) setDetail(r);
-                                },
-                              },
-                            ]
-                          : !exempt
-                            ? [
-                                {
-                                  id: "change",
-                                  label: "选择实际到场人员",
-                                  disabled: phase !== "current",
-                                  action: () => setChanging(slot.id),
-                                },
-                              ]
-                            : []),
-                        ...(slot.source === "manual" && slot.role === "staff"
-                          ? [
-                              {
-                                id: "remove",
-                                label: already
-                                  ? "撤销签到并移除"
-                                  : "移除临时席位",
-                                disabled: command.pending,
-                                danger: true,
-                                action: () => {
-                                  void remove(slot);
-                                },
-                              },
-                            ]
-                          : []),
-                      ]}
-                    />
+                    <div className="attendance-person-actions">
+                      {!showBatch && !already && !exempt && (
+                        <AppButton
+                          size="compact"
+                          variant="primary"
+                          className="attendance-row-action"
+                          aria-label={`签到 ${personName}`}
+                          disabled={phase !== "current" || !canSign || command.pending}
+                          onClick={() =>
+                            action(
+                              { type: "checkin", selections: [{ slotId: slot.id, memberId }] },
+                              `${personName} 已签到`,
+                            )
+                          }
+                        >
+                          签到
+                        </AppButton>
+                      )}
+                      {!exempt && (
+                        <AppButton
+                          size="compact"
+                          className="attendance-row-action"
+                          aria-label={`更改人员 ${personName}`}
+                          disabled={
+                            command.pending || !!slot.leave || (!already && phase !== "current")
+                          }
+                          onClick={() => {
+                            command.setError("");
+                            setChanging({
+                              slotId: slot.id,
+                              memberId: slot.actualMemberId ?? memberId,
+                            });
+                          }}
+                        >
+                          更改人员
+                        </AppButton>
+                      )}
+                      {(already || removable) && (
+                        <ActionMenu
+                          label={`${personName}的操作`}
+                          items={[
+                            ...(already
+                              ? [
+                                  {
+                                    id: "detail",
+                                    label: "签到详情与撤销",
+                                    action: () => {
+                                      const record = records.find((r) => r.id === slot.attendanceId);
+                                      if (record) setDetail(record);
+                                    },
+                                  },
+                                ]
+                              : []),
+                            ...(removable
+                              ? [
+                                  {
+                                    id: "remove",
+                                    label: already
+                                      ? "撤销签到并移除"
+                                      : "移除临时席位",
+                                    disabled: command.pending,
+                                    danger: true,
+                                    action: () => {
+                                      void remove(slot);
+                                    },
+                                  },
+                                ]
+                              : []),
+                          ]}
+                        />
+                      )}
+                    </div>
                   </div>
                 );
               })}
             </div>
-            {command.error && (
+            {command.error && !changingSlot && (
               <div className="inline-error" role="alert">
                 {command.error}
               </div>
@@ -537,44 +593,41 @@ function ShiftAgenda({
                 )}
               </div>
               {phase === "current" && (
-                <div className="button-row">
+                <div className="button-row agenda-batch-controls">
                   <AppButton
-                    variant="quiet"
-                    disabled={command.pending || !selectableSlotIds.size}
-                    onClick={() =>
-                      setSelection(
-                        Object.fromEntries(
-                          pending.map((s) => [
-                            s.id,
-                            {
-                              ...(selection[s.id] ?? {
-                                memberId: defaultMember(s),
-                                baseline:
-                                  defaultMember(s) + ":" + (s.leave?.id ?? ""),
-                              }),
-                              enabled: selectableSlotIds.has(s.id),
-                            },
-                          ]),
-                        ),
-                      )
-                    }
+                    variant={showBatch ? "quiet" : "secondary"}
+                    className="attendance-row-action"
+                    aria-expanded={showBatch}
+                    disabled={command.pending || (!showBatch && !signable.length)}
+                    onClick={() => setBatchSelection(showBatch ? null : new Set())}
                   >
-                    选择全部待签到
+                    {showBatch ? "退出批量签到" : "批量签到"}
                   </AppButton>
-                  <AppButton
-                    variant="primary"
-                    disabled={!selected.length}
-                    pending={command.pending}
-                    onClick={async () => {
-                      const result = await action(
-                        { type: "checkin", selections: selected },
-                        `已提交 ${selected.length} 人签到`,
-                      );
-                      if (result) setSelection({});
-                    }}
-                  >
-                    为所选 {selected.length} 人签到
-                  </AppButton>
+                  {showBatch && (
+                    <>
+                      <AppButton
+                        variant="quiet"
+                        disabled={command.pending || !signable.length}
+                        onClick={() => setBatchSelection(signableSlotIds)}
+                      >
+                        选择全部待签到
+                      </AppButton>
+                      <AppButton
+                        variant="primary"
+                        className="attendance-row-action"
+                        disabled={command.pending || !selected.length}
+                        onClick={async () => {
+                          const result = await action(
+                            { type: "checkin", selections: selected },
+                            `已提交 ${selected.length} 人签到`,
+                          );
+                          if (result) setBatchSelection(null);
+                        }}
+                      >
+                        为所选 {selected.length} 人签到
+                      </AppButton>
+                    </>
+                  )}
                 </div>
               )}
             </div>
@@ -612,37 +665,52 @@ function ShiftAgenda({
         )}
       </div>
       <AppDialog
-        open={Boolean(changing)}
-        title="选择实际到场人员"
-        onClose={() => setChanging(null)}
+        open={Boolean(changing && changingSlot)}
+        title={changingSlot?.attendanceId ? "更正实际人员" : "选择实际到场人员"}
+        onClose={() => {
+          if (!command.pending) setChanging(null);
+        }}
       >
-        {changing && (
+        {changing && changingSlot && (
           <>
             <MemberCombobox
               members={members}
-              value={selection[changing]?.memberId ?? ""}
-              onChange={(memberId) => {
-                const current = selection[changing];
-                if (current)
-                  setSelection({
-                    ...selection,
-                    [changing]: { ...current, memberId },
-                  });
-              }}
+              value={changing.memberId}
+              onChange={(memberId) => setChanging({ ...changing, memberId })}
+              disabled={command.pending}
+              excluded={[...signedMemberIds].filter(
+                (id) => id !== changingSlot.actualMemberId,
+              )}
               label="实际到场人员"
             />
+            {command.error && (
+              <div className="inline-error" role="alert">
+                {command.error}
+              </div>
+            )}
             <div className="dialog-footer">
               <AppButton
                 variant="primary"
+                className="attendance-row-action"
                 disabled={
-                  !activeMemberIds.has(selection[changing]?.memberId ?? "")
+                  command.pending ||
+                  !!changingSlot.leave ||
+                  !activeMemberIds.has(changing.memberId) ||
+                  signedMemberIds.has(changing.memberId) ||
+                  (!changingSlot.attendanceId && phase !== "current")
                 }
+                onClick={savePersonChange}
+              >
+                {changingSlot.attendanceId ? "保存更正" : "完成选择"}
+              </AppButton>
+              <AppButton
+                variant="quiet"
+                disabled={command.pending}
                 onClick={() => setChanging(null)}
               >
-                完成选择
+                取消
               </AppButton>
             </div>
-            <p>选择后仍需勾选并提交签到。</p>
           </>
         )}
       </AppDialog>
