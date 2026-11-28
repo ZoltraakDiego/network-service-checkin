@@ -169,6 +169,18 @@ body { min-width: 0; transition: background var(--motion-slow) var(--motion-ease
 .material-palette i[data-swatch="lavender"] { background: #d9c9ec; }
 .material-palette i[data-swatch="salt"] { background: #bdd9e8; }
 .app-main { max-width: 1640px; padding: 23px 26px 28px 0; }
+@media (forced-colors: none) {
+  .app-main {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+    transition: scrollbar-color 260ms var(--motion-ease);
+  }
+  .app-main[data-scrolling] {
+    scrollbar-color: color-mix(in srgb, var(--primary) 30%, var(--control-border)) transparent;
+    transition-duration: var(--motion-fast);
+  }
+  .app-main > .page-transition { scrollbar-color: auto; }
+}
 .page-stack { gap: 16px; }
 .page-header { min-height: 72px; padding: 7px 0; }
 .page-header h1 { font-size: clamp(29px, 3.1vw, 45px); font-weight: 710; letter-spacing: -.055em; }
@@ -398,32 +410,39 @@ body { min-width: 0; transition: background var(--motion-slow) var(--motion-ease
 .metric-grid > .metric-cell:nth-child(3n + 2) { background: var(--lilac); }
 .metric-grid > .metric-cell:nth-child(3n + 3) { background: var(--peach); }
 
-.checkin-page .page-header { padding-bottom: 12px; }
-.checkin-page .today-clock {
-  min-width: 127px;
-  padding: 9px 11px 4px;
-  border: 1px solid var(--border);
-  border-radius: 20px;
-  background: var(--sidebar);
-  gap: 0;
-  align-items: center;
+.checkin-page .page-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  padding-bottom: 12px;
 }
-.checkin-page .today-clock > .ui-button { min-height: 31px; padding-block: 3px; }
-.minute-clock { --digit-height: 37px; --digit-surface: var(--surface); display: inline-flex; align-items: center; gap: 3px; color: var(--on-secondary); font-size: 25px; font-weight: 680; font-variant-numeric: tabular-nums; }
-.minute-clock-digit { position: relative; isolation: isolate; width: 22px; height: var(--digit-height); border-radius: 7px; background: var(--digit-surface); box-shadow: 0 1px 2px #15241a1a; perspective: 100px; }
-.minute-clock-digit::after { position: absolute; inset: 50% 2px auto; z-index: 2; height: 1px; background: color-mix(in srgb, var(--muted) 16%, transparent); content: ""; }
-.minute-clock-glyph { position: absolute; inset: 0; display: grid; place-items: center; height: var(--digit-height); }
-.minute-clock-colon { padding-inline: 1px; font-size: 18px; opacity: .7; }
-.minute-clock-motion { position: absolute; inset: 0; pointer-events: none; }
-.minute-clock-half { position: absolute; inset: 0 0 50%; overflow: hidden; border-radius: 7px 7px 0 0; background: var(--digit-surface); backface-visibility: hidden; }
-.minute-clock-half:is(.old-lower, .new-lower) { inset: 50% 0 0; border-radius: 0 0 7px 7px; }
-.minute-clock-half:is(.old-lower, .new-lower) .minute-clock-glyph { top: auto; }
-.minute-clock-half.old-upper { transform-origin: center bottom; animation: minute-flip-upper 220ms var(--motion-ease) both; }
-.minute-clock-half.old-lower { animation: minute-flip-dismiss 420ms steps(1, end) both; }
-.minute-clock-half.new-lower { transform-origin: center top; animation: minute-flip-lower 200ms var(--motion-ease) 220ms both; }
-@keyframes minute-flip-upper { to { transform: rotateX(-90deg); visibility: hidden; } }
-@keyframes minute-flip-lower { from { transform: rotateX(90deg); } }
-@keyframes minute-flip-dismiss { to { visibility: hidden; } }
+.checkin-records { justify-self: end; }
+.flip-clock {
+  --digit-height: clamp(40px, 4.5vw, 62px);
+  --digit-width: clamp(24px, 2.9vw, 40px);
+  justify-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: clamp(3px, .4vw, 6px);
+  color: var(--on-secondary);
+  font-size: clamp(25px, 3vw, 42px);
+  font-weight: 680;
+  font-variant-numeric: tabular-nums;
+}
+.flip-clock-digit { position: relative; isolation: isolate; width: var(--digit-width); height: var(--digit-height); border-radius: 7px; box-shadow: 0 1px 2px #15241a1a; perspective: 120px; }
+.flip-clock-second { color: var(--muted); }
+.flip-clock-digit::after { position: absolute; inset: 50% 2px auto; z-index: 2; height: 1px; background: color-mix(in srgb, var(--muted) 16%, transparent); content: ""; }
+.flip-clock-glyph { position: absolute; inset: 0; display: grid; place-items: center; height: var(--digit-height); line-height: 1; }
+.flip-clock-colon { font-size: .65em; color: var(--muted); }
+.flip-clock-motion { position: absolute; inset: 0; pointer-events: none; }
+.flip-clock-half { position: absolute; inset: 0 0 50%; overflow: hidden; border-radius: 7px 7px 0 0; background: var(--surface); backface-visibility: hidden; }
+.flip-clock-half:is(.old-lower, .new-lower) { inset: 50% 0 0; border-radius: 0 0 7px 7px; }
+.flip-clock-half:is(.old-lower, .new-lower) .flip-clock-glyph { top: auto; }
+.flip-clock-half.old-upper { transform-origin: center bottom; animation: flip-clock-upper 180ms var(--motion-ease) both; }
+.flip-clock-half.old-lower { animation: flip-clock-dismiss 340ms steps(1, end) both; }
+.flip-clock-half.new-lower { transform-origin: center top; animation: flip-clock-lower 160ms var(--motion-ease) 180ms both; }
+@keyframes flip-clock-upper { to { transform: rotateX(-90deg); visibility: hidden; } }
+@keyframes flip-clock-lower { from { transform: rotateX(90deg); } }
+@keyframes flip-clock-dismiss { to { visibility: hidden; } }
 .day-agenda { display: grid; gap: 12px; border: 0; }
 .agenda-row {
   grid-template-columns: 118px minmax(0, 1fr);
@@ -558,7 +577,9 @@ body { min-width: 0; transition: background var(--motion-slow) var(--motion-ease
   .agenda-meta { align-items: flex-start; }
   .attendance-person, .attendance-person.batch { column-gap: 6px; padding: 6px; }
   .attendance-person-actions .ui-button { min-height: 31px; padding-inline: 7px; }
-  .checkin-page .today-clock { min-width: 86px; padding-inline: 8px; }
+  .checkin-page .page-header { grid-template-columns: minmax(0, 1fr) auto; gap: 12px; }
+  .checkin-page .flip-clock { grid-column: 1 / -1; grid-row: 2; }
+  .checkin-records { grid-column: 2; grid-row: 1; }
   .form-grid.four, .two-column-grid, .report-workspace, .report-workspace.editor-focused { grid-template-columns: minmax(0, 1fr); }
   .report-content, .report-parameters, .file-sidebar, .settings-section, .members-section { padding: 12px; }
   .calendar-toolbar { align-items: flex-start; flex-wrap: wrap; }
@@ -567,5 +588,5 @@ body { min-width: 0; transition: background var(--motion-slow) var(--motion-ease
 }
 @media (prefers-reduced-motion: reduce) {
   md-ripple, md-select-option::part(ripple) { display: none; }
-  .minute-clock-motion { display: none; }
+  .flip-clock-motion { display: none; }
 }

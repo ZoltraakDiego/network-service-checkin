@@ -26,7 +26,7 @@ import { useCommand } from "../data/commands";
 import { errorMessage } from "../App";
 import { ManualEntry, RecordDetail } from "./RecordsPage";
 import { MaterialIcon } from "../material-icons";
-import { MinuteClock } from "../components/MinuteClock";
+import { FlipClock } from "../components/FlipClock";
 import {
   ATTENDANCE_STATE_LABEL,
   ATTENDANCE_STATE_MARK,
@@ -98,8 +98,14 @@ export function CheckInPage({
     };
   }, [load, data]);
   useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(timer);
+    let timer: number;
+    const tick = () => {
+      const current = new Date();
+      setNow(current);
+      timer = window.setTimeout(tick, 1_000 - current.getMilliseconds());
+    };
+    tick();
+    return () => window.clearTimeout(timer);
   }, []);
   useEffect(() => {
     if (!shifts.length || locatedDate.current === date) return;
@@ -133,12 +139,10 @@ export function CheckInPage({
             {shifts.length} 个班次 · 已签到 {completed} 人次
           </p>
         </div>
-        <div className="today-clock">
-          <MinuteClock time={formatLocalTime(now)} />
-          <AppButton variant="quiet" onClick={onOpenRecords}>
-            今日记录 →
-          </AppButton>
-        </div>
+        <FlipClock time={`${formatLocalTime(now)}:${String(now.getSeconds()).padStart(2, "0")}`} />
+        <AppButton className="checkin-records" variant="quiet" onClick={onOpenRecords}>
+          今日记录 →
+        </AppButton>
       </div>
       {error && (
         <div className="inline-error" role="alert">

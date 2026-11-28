@@ -1,5 +1,5 @@
 import { BusinessDataContext } from "./data/invalidation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Palette, type PaletteName } from "./material-palette";
 import { MaterialIcon } from "./material-icons";
 import type {
@@ -103,6 +103,9 @@ function Workspace() {
   }, [palette]);
   const [attendanceReminder, setAttendanceReminder] =
     useState<AttendanceReminderPayload | null>(null);
+  const [scrolling, setScrolling] = useState(false);
+  const scrollIdleTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(scrollIdleTimer.current), []);
   const { notify, confirm } = useFeedback();
   const refresh = useCallback(async () => {
     try {
@@ -282,7 +285,18 @@ function Workspace() {
               </AppButton>
             </div>
           )}
-          <main className="app-main">
+          <main
+            className="app-main"
+            data-scrolling={scrolling || undefined}
+            onScroll={() => {
+              if (scrollIdleTimer.current === undefined) setScrolling(true);
+              window.clearTimeout(scrollIdleTimer.current);
+              scrollIdleTimer.current = window.setTimeout(() => {
+                scrollIdleTimer.current = undefined;
+                setScrolling(false);
+              }, 650);
+            }}
+          >
             {!data && !error && (
               <div className="page-loading">正在读取本地数据…</div>
             )}

@@ -1154,20 +1154,71 @@ test("表盘精确到分钟，右侧抽屉避开 Windows 标题栏", async () =>
   await expect(field.getByRole("spinbutton").nth(1)).toHaveAttribute("aria-valuenow", "13");
 });
 
-test("首页时钟仅在跨分钟时翻动变化的数字", async () => {
+test("首页居中显示时分秒，翻页仅影响变化数字", async () => {
   const { page } = await launchFixture();
   const start = new Date();
-  start.setHours(14, 19, 58, 0);
+  start.setHours(14, 19, 48, 0);
   await page.clock.install({ time: start });
+  await page.clock.pauseAt(new Date(start.getTime() + 10_000));
   await page.reload();
-  const clock = page.locator(".minute-clock");
-  await expect(clock).toHaveAttribute("datetime", "14:19");
-  await expect(clock.locator(".minute-clock-motion")).toHaveCount(0);
-  await page.clock.runFor(2500);
-  await expect(clock).toHaveAttribute("datetime", "14:20");
-  await expect(clock.locator(".minute-clock-motion")).toHaveCount(2);
+  const header = page.locator(".checkin-page .page-header");
+  const clock = header.locator(".flip-clock");
+  const records = header.getByRole("button", { name: /今日记录/ });
+  await expect(clock).toHaveAttribute("datetime", "14:19:58");
+  await expect(clock).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(clock.locator(".flip-clock-digit").first()).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(clock.locator(".flip-clock-motion")).toHaveCount(0);
+  await page.clock.runFor(1000);
+  await expect(clock).toHaveAttribute("datetime", "14:19:59");
+  await expect(clock.locator(".flip-clock-second .flip-clock-motion")).toHaveCount(1);
+  await expect(clock.locator(".flip-clock-motion")).toHaveCount(1);
+  await page.clock.runFor(1000);
+  await expect(clock).toHaveAttribute("datetime", "14:20:00");
+  await expect(clock.locator(".flip-clock-motion")).toHaveCount(4);
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await expect(clock.locator(".minute-clock-motion").first()).toHaveCSS("display", "none");
+  await expect(clock.locator(".flip-clock-motion").first()).toHaveCSS("display", "none");
+
+  for (const width of [1440, 760, 520]) {
+    await page.setViewportSize({ width, height: 720 });
+    const [area, face, action] = await Promise.all([
+      header.boundingBox(), clock.boundingBox(), records.boundingBox(),
+    ]);
+    expect(Math.abs(face!.x + face!.width / 2 - area!.x - area!.width / 2)).toBeLessThan(1);
+    if (width > 640) expect(face!.x + face!.width).toBeLessThan(action!.x);
+    else expect(face!.y).toBeGreaterThan(action!.y + action!.height);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+});
+
+test("主内容区滚动条平时隐藏，随原生滚动渐入和渐出", async () => {
+  const { page } = await launchFixture();
+  await nav(page, "设置");
+  await expect(page.getByRole("heading", { name: "设置", exact: true })).toBeVisible();
+  const main = page.locator(".app-main");
+  const transparent = "rgba(0, 0, 0, 0) rgba(0, 0, 0, 0)";
+  await expect(main).toHaveCSS("scrollbar-width", "thin");
+  await expect(main).toHaveCSS("scrollbar-color", transparent);
+  await main.evaluate((element) => {
+    const phases: string[] = [];
+    element.addEventListener("transitionrun", (event) => {
+      if (event.target !== element || (event as TransitionEvent).propertyName !== "scrollbar-color") return;
+      phases.push(element.hasAttribute("data-scrolling") ? "enter" : "exit");
+      element.setAttribute("data-observed-scrollbar-transitions", phases.join(","));
+    });
+  });
+  const bounds = await main.boundingBox();
+  await page.mouse.move(bounds!.x + bounds!.width / 2, bounds!.y + bounds!.height / 2);
+  await page.mouse.wheel(0, 400);
+  await expect.poll(() => main.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  await expect(main).toHaveAttribute("data-scrolling", "true");
+  await expect(main).toHaveAttribute("data-observed-scrollbar-transitions", "enter");
+  await expect(main).not.toHaveCSS("scrollbar-color", transparent);
+  await expect(main).not.toHaveAttribute("data-scrolling", "true");
+  await expect(main).toHaveAttribute("data-observed-scrollbar-transitions", "enter,exit");
+  await expect(main).toHaveCSS("scrollbar-color", transparent);
+
+  await page.emulateMedia({ forcedColors: "active" });
+  await expect(main).toHaveCSS("scrollbar-color", "auto");
 });
 
 test("日历自动定位到当前周最早的晚班", async () => {

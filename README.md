@@ -4,11 +4,11 @@
 
 ```
 平台     Windows 10/11 x64（NSIS 安装包）        运行时    Electron + React + TypeScript
-本地存储  SQLite                             版本      0.7.1
+本地存储  SQLite                             版本      0.7.2
 协议     MIT 开源
 ```
 
-0.7.1 支持用一份正式排班 Excel 覆盖跨月有效期，更新了签到提醒、月份选择和业务表格样式。详见 [变更日志](CHANGELOG.md)。
+0.7.2 将首页翻页钟移到标题区中央并显示秒数。主内容区的右侧滚动条随滚动渐入，停稳后渐出。详见 [变更日志](CHANGELOG.md)。
 
 ---
 
@@ -214,15 +214,15 @@ output/                程序与脚本导出的文件（git 忽略）
 
 ## 版本与发布
 
-版本遵循**语义化版本**，当前为 `0.7.1`。发布流程如下。
+版本遵循**语义化版本**，当前为 `0.7.2`。发布流程如下。
 
 1. `npm.cmd run verify` 通过全部门禁。
 2. `npm.cmd run package:win` 生成 x64 NSIS 安装包。
 3. 打标签并推送：
 
    ```powershell
-   git tag -a v0.7.1 -m "v0.7.1"
-   git push origin v0.7.1
+   git tag -a v0.7.2 -m "v0.7.2"
+   git push origin v0.7.2
    ```
 
 4. 在 GitHub Release 同时上传 `.exe`、`.blockmap` 和 `latest.yml`，可选附带手册 PDF。
@@ -233,25 +233,25 @@ output/                程序与脚本导出的文件（git 忽略）
 
 ## Release 发布指南
 
-发布新版本（以 `0.7.1` 为例）。
+发布新版本（以 `0.7.2` 为例）。
 
 1. **门禁**：`npm.cmd run verify`（typecheck + test + build）全通过。
 2. **打包**：`npm.cmd run package:win` 生成安装包、`.blockmap` 与 `latest.yml`，并校验元数据中的版本、文件名和 SHA-512。
 3. **打标签并推送**：
 
    ```powershell
-   git tag -a v0.7.1 -m "v0.7.1"
-   git push origin v0.7.1
+   git tag -a v0.7.2 -m "v0.7.2"
+   git push origin v0.7.2
    ```
 
-4. **建 Release**：标题使用 `v0.7.1`。附件包含 `.exe`、`.blockmap` 与 `latest.yml`，供客户端自动更新。
+4. **建 Release**：标题使用 `v0.7.2`。附件包含 `.exe`、`.blockmap` 与 `latest.yml`，供客户端自动更新。
 
 命令行方式（已登录 `gh`）：
 
 ```powershell
-gh release create v0.7.1 -t "v0.7.1" -n "见 CHANGELOG.md" `
-  "apps/desktop/release/network-service-checkin-0.7.1-x64.exe" `
-  "apps/desktop/release/network-service-checkin-0.7.1-x64.exe.blockmap" `
+gh release create v0.7.2 -t "v0.7.2" -n "见 CHANGELOG.md" `
+  "apps/desktop/release/network-service-checkin-0.7.2-x64.exe" `
+  "apps/desktop/release/network-service-checkin-0.7.2-x64.exe.blockmap" `
   "apps/desktop/release/latest.yml"
 ```
 
