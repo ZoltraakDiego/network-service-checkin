@@ -25,6 +25,7 @@ import { EmptyState } from "../components";
 import { useCommand } from "../data/commands";
 import { errorMessage } from "../App";
 import { ManualEntry, RecordDetail } from "./RecordsPage";
+import { MaterialIcon } from "../material-icons";
 import {
   ATTENDANCE_STATE_LABEL,
   ATTENDANCE_STATE_MARK,
@@ -181,6 +182,13 @@ function slotAssignment(slot: ShiftSlotView) {
   const memberId = slot.leave?.replacementMemberId ?? slot.scheduledMemberId ?? "";
   return { memberId, baseline: `${memberId}:${slot.leave?.id ?? ""}` };
 }
+type AttendanceInput<T = AttendanceAction> = T extends AttendanceAction
+  ? Omit<T, "operationId" | "shiftId" | "expectedRevision">
+  : never;
+type AttendanceEditor =
+  | { kind: "person"; slotId: string; memberId: string }
+  | { kind: "leave"; slotId: string; replacementMemberId: string; reason: string };
+
 function ShiftAgenda({
   shift,
   members,
@@ -204,10 +212,11 @@ function ShiftAgenda({
   const [batchSelection, setBatchSelection] = useState<Set<string> | null>(null);
   const [adding, setAdding] = useState(false);
   const [staff, setStaff] = useState("");
-  const [changing, setChanging] = useState<{
-    slotId: string;
-    memberId: string;
-  } | null>(null);
+  const [editor, setEditor] = useState<AttendanceEditor | null>(null);
+  const editorSlotId = editor?.slotId;
+  const editorKind = editor?.kind;
+  const editorPanel = useRef<HTMLDivElement>(null);
+  const editorTrigger = useRef<HTMLElement | null>(null);
   const [detail, setDetail] = useState<AttendanceRecordView | null>(null);
   const [history, setHistory] = useState(false);
   const [manual, setManual] = useState(false);
@@ -217,6 +226,12 @@ function ShiftAgenda({
     if (phase === "current") setOpen(true);
     else setBatchSelection(null);
   }, [phase]);
+  useEffect(() => {
+    if (editorSlotId && editorKind) {
+      const field = editorKind === "leave" ? 'input[aria-label="请假原因"]' : 'input[role="combobox"]';
+      editorPanel.current?.querySelector<HTMLElement>(field)?.focus();
+    }
+  }, [editorSlotId, editorKind]);
   useEffect(() => {
     setAssignments((old) =>
       Object.fromEntries(
@@ -255,7 +270,6 @@ function ShiftAgenda({
   const selected = signable.filter(({ slotId }) => batchSelection?.has(slotId));
   const signableSlotIds = new Set(signable.map(({ slotId }) => slotId));
   const showBatch = phase === "current" && batchSelection !== null;
-  const changingSlot = shift.slots.find((slot) => slot.id === changing?.slotId);
   const signed = shift.slots.filter((s) => s.attendanceId).length;
   const exempt = shift.slots.filter(
     (s) => s.leave && !s.leave.replacementMemberId && !s.attendanceId,
@@ -267,12 +281,7 @@ function ShiftAgenda({
       s.actualMemberId,
     ])
     .filter((x): x is string => Boolean(x));
-  async function action(
-    input:
-      | Omit<AttendanceAction, "operationId" | "shiftId">
-      | Record<string, unknown>,
-    label: string,
-  ) {
+  async function action(input: AttendanceInput, label: string) {
     return command.run(
       () =>
         window.checkinApi.attendanceAction({
@@ -280,18 +289,31 @@ function ShiftAgenda({
           operationId: crypto.randomUUID(),
           shiftId: shift.id,
           expectedRevision: shift.revision,
-        } as AttendanceAction),
+        }),
       label,
     );
   }
-  async function savePersonChange() {
-    if (!changing || !changingSlot) return;
-    if (changingSlot.attendanceId) {
+  function openEditor(next: AttendanceEditor) {
+    command.setError("");
+    editorTrigger.current = document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
+    setAdding(false);
+    setEditor(next);
+  }
+  function closeEditor() {
+    const trigger = editorTrigger.current;
+    setEditor(null);
+    command.setError("");
+    if (trigger) requestAnimationFrame(() => trigger.focus({ preventScroll: true }));
+  }
+  async function savePersonChange(slot: ShiftSlotView, memberId: string) {
+    if (slot.attendanceId) {
       const result = await action(
         {
           type: "correct",
-          recordId: changingSlot.attendanceId,
-          memberId: changing.memberId,
+          recordId: slot.attendanceId,
+          memberId,
         },
         "实际人员已更正",
       );
@@ -299,13 +321,28 @@ function ShiftAgenda({
     } else {
       setAssignments((previous) => ({
         ...previous,
-        [changingSlot.id]: {
-          ...slotAssignment(changingSlot),
-          memberId: changing.memberId,
+        [slot.id]: {
+          ...slotAssignment(slot),
+          memberId,
         },
       }));
     }
-    setChanging(null);
+    closeEditor();
+  }
+  async function saveLeave(slot: ShiftSlotView, edit: Extract<AttendanceEditor, { kind: "leave" }>) {
+    const fields = { replacementMemberId: edit.replacementMemberId || null, reason: edit.reason };
+    const result = await action(
+      slot.leave
+        ? { type: "updateLeave", leaveId: slot.leave.id, ...fields }
+        : { type: "createLeave", slotId: slot.id, ...fields },
+      slot.leave ? "请假已更新" : "请假已登记",
+    );
+    if (result) closeEditor();
+  }
+  async function cancelLeave(leaveId: string) {
+    if (await action({ type: "cancelLeave", leaveId }, "请假已撤销")) {
+      closeEditor();
+    }
   }
   async function remove(slot: ShiftSlotView) {
     if (slot.attendanceId) {
@@ -341,12 +378,18 @@ function ShiftAgenda({
             variant="quiet"
             className="agenda-toggle"
             aria-expanded={open}
+            aria-controls={`agenda-people-${shift.id}`}
             onClick={() => {
-              if (open) setBatchSelection(null);
+              if (open) {
+                setBatchSelection(null);
+                setEditor(null);
+                setAdding(false);
+                command.setError("");
+              }
               setOpen(!open);
             }}
           >
-            <span aria-hidden="true">{open ? "⌄" : "›"}</span>
+            <MaterialIcon name="chevron" className="agenda-chevron" />
             <h2>{shift.workType === "overtime" ? "加班" : shift.label}</h2>
             <span className={`state-label ${phase}`}>
               {signed + exempt === shift.slots.length
@@ -371,7 +414,8 @@ function ShiftAgenda({
             )}
           </div>
         </div>
-        {!open && (
+        <div className="agenda-fold" data-expanded={!open}>
+          <div className="agenda-fold-content" inert={open} aria-hidden={open}>
           <div className="agenda-summary">
             <div className="collapsed-attendance" aria-label="折叠签到状态">
               {shift.slots.map((slot) => {
@@ -388,20 +432,16 @@ function ShiftAgenda({
                 );
               })}
             </div>
-            <AppButton
-              variant="quiet"
-              size="compact"
-              onClick={() => setOpen(true)}
-            >
-              展开查看
-            </AppButton>
           </div>
-        )}
-        {open && (
-          <>
+          </div>
+        </div>
+        <div className="agenda-fold" data-expanded={open} id={`agenda-people-${shift.id}`}>
+          <div className="agenda-fold-content" inert={!open} aria-hidden={!open}>
             {shift.note && <p>{shift.note}</p>}
             <div className="attendance-people">
               {shift.slots.map((slot) => {
+                const activeEdit = editor?.slotId === slot.id ? editor : null;
+                const editorId = `attendance-editor-${slot.id}`;
                 const already = Boolean(slot.attendanceId);
                 const exempt = Boolean(
                   slot.leave && !slot.leave.replacementMemberId,
@@ -417,6 +457,8 @@ function ShiftAgenda({
                   "待选人员";
                 const canSign = signableSlotIds.has(slot.id);
                 const removable = slot.source === "manual" && slot.role === "staff";
+                const canChangePerson = !slot.leave && (already || phase === "current");
+                const canManageLeave = shift.workType === "regular" && Boolean(slot.scheduledMemberId);
                 const signedTime = slot.punchTime
                   ? ` ${formatLocalTime(new Date(slot.punchTime))}`
                   : "";
@@ -432,7 +474,7 @@ function ShiftAgenda({
                           ? "人员已停用"
                           : signedMemberIds.has(memberId)
                             ? "此人已在本班签到"
-                            : "";
+                            : "待签到";
                 const statusClass = already
                   ? "success-text"
                   : phase === "ended" && !exempt
@@ -441,6 +483,8 @@ function ShiftAgenda({
                 return (
                   <div
                     className={`attendance-person${showBatch ? " batch" : ""}`}
+                    data-slot-id={slot.id}
+                    data-signed={already}
                     key={slot.id}
                   >
                     {showBatch && !already && !exempt && (
@@ -489,13 +533,15 @@ function ShiftAgenda({
                       </small>
                     </div>
                     <div className="attendance-person-actions">
-                      {!showBatch && !already && !exempt && (
+                      {phase === "current" && !showBatch && !already && !exempt && (
                         <AppButton
                           size="compact"
                           variant="primary"
                           className="attendance-row-action"
+                          data-attendance-sign="single"
+                          data-slot-id={slot.id}
                           aria-label={`签到 ${personName}`}
-                          disabled={phase !== "current" || !canSign || command.pending}
+                          disabled={!canSign || command.pending || Boolean(activeEdit)}
                           onClick={() =>
                             action(
                               { type: "checkin", selections: [{ slotId: slot.id, memberId }] },
@@ -506,26 +552,49 @@ function ShiftAgenda({
                           签到
                         </AppButton>
                       )}
-                      {!exempt && (
+                      {!showBatch && canChangePerson && (
                         <AppButton
                           size="compact"
                           className="attendance-row-action"
+                          aria-expanded={activeEdit?.kind === "person"}
+                          aria-controls={activeEdit?.kind === "person" ? editorId : undefined}
                           aria-label={`更改人员 ${personName}`}
-                          disabled={
-                            command.pending || !!slot.leave || (!already && phase !== "current")
-                          }
+                          disabled={command.pending}
                           onClick={() => {
-                            command.setError("");
-                            setChanging({
+                            if (activeEdit?.kind === "person") return closeEditor();
+                            openEditor({
+                              kind: "person",
                               slotId: slot.id,
                               memberId: slot.actualMemberId ?? memberId,
                             });
                           }}
                         >
-                          更改人员
+                          {already ? "更正人员" : "换人"}
                         </AppButton>
                       )}
-                      {(already || removable) && (
+                      {!showBatch && canManageLeave && !already && (
+                        <AppButton
+                          size="compact"
+                          variant="quiet"
+                          className="attendance-row-action"
+                          aria-expanded={activeEdit?.kind === "leave"}
+                          aria-controls={activeEdit?.kind === "leave" ? editorId : undefined}
+                          aria-label={`${slot.leave ? "管理请假" : "办理请假"} ${slot.scheduledMemberName}`}
+                          disabled={command.pending}
+                          onClick={() => {
+                            if (activeEdit?.kind === "leave") return closeEditor();
+                            openEditor({
+                              kind: "leave",
+                              slotId: slot.id,
+                              replacementMemberId: slot.leave?.replacementMemberId ?? "",
+                              reason: slot.leave?.reason ?? "",
+                            });
+                          }}
+                        >
+                          {slot.leave ? "管理请假" : "请假"}
+                        </AppButton>
+                      )}
+                      {!showBatch && (already || removable) && (
                         <ActionMenu
                           label={`${personName}的操作`}
                           items={[
@@ -560,11 +629,86 @@ function ShiftAgenda({
                         />
                       )}
                     </div>
+                    {activeEdit && (
+                      <div
+                        id={editorId}
+                        className="inline-editor attendance-inline-editor"
+                        data-attendance-editor={activeEdit.kind}
+                        ref={editorPanel}
+                      >
+                        {activeEdit.kind === "person" ? (
+                          <>
+                            <div className="attendance-editor-field">
+                              <span>实际到场人员</span>
+                              <MemberCombobox
+                                members={members}
+                                value={activeEdit.memberId}
+                                onChange={(memberId) => setEditor({ ...activeEdit, memberId })}
+                                disabled={command.pending}
+                                excluded={[...signedMemberIds].filter((id) => id !== slot.actualMemberId)}
+                                label="实际到场人员"
+                              />
+                            </div>
+                            <div className="button-row attendance-editor-actions">
+                              <AppButton
+                                variant="primary"
+                                disabled={command.pending || !canChangePerson || !activeMemberIds.has(activeEdit.memberId) || signedMemberIds.has(activeEdit.memberId)}
+                                onClick={() => savePersonChange(slot, activeEdit.memberId)}
+                              >
+                                {already ? "保存更正" : "确认换人"}
+                              </AppButton>
+                              <AppButton variant="quiet" disabled={command.pending} onClick={closeEditor}>取消</AppButton>
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="attendance-editor-field">
+                              <span>代班人员（可不选）</span>
+                              <MemberCombobox
+                                members={members}
+                                value={activeEdit.replacementMemberId}
+                                onChange={(replacementMemberId) => setEditor({ ...activeEdit, replacementMemberId })}
+                                disabled={command.pending || phase === "ended"}
+                                excluded={shift.slots.flatMap((other) => [other.scheduledMemberId, other.id !== slot.id && other.leave?.replacementMemberId]).filter((id): id is string => typeof id === "string")}
+                                label="代班人员（可不选）"
+                              />
+                            </div>
+                            <label className="attendance-editor-field">
+                              <span>请假原因（可留空）</span>
+                              <AppInput
+                                aria-label="请假原因"
+                                maxLength={500}
+                                value={activeEdit.reason}
+                                disabled={command.pending}
+                                onChange={(event) => setEditor({ ...activeEdit, reason: event.target.value })}
+                              />
+                            </label>
+                            <div className="button-row attendance-editor-actions">
+                              <AppButton
+                                variant="primary"
+                                disabled={command.pending || already || (phase === "ended" && Boolean(activeEdit.replacementMemberId))}
+                                onClick={() => saveLeave(slot, activeEdit)}
+                              >
+                                {slot.leave ? "保存请假" : "登记请假"}
+                              </AppButton>
+                              {activeEdit.replacementMemberId && phase !== "ended" && (
+                                <AppButton variant="quiet" disabled={command.pending} onClick={() => setEditor({ ...activeEdit, replacementMemberId: "" })}>不安排代班</AppButton>
+                              )}
+                              {slot.leave && (
+                                <AppButton variant="danger" disabled={command.pending || already} onClick={() => cancelLeave(slot.leave!.id)}>撤销请假</AppButton>
+                              )}
+                              <AppButton variant="quiet" disabled={command.pending} onClick={closeEditor}>取消</AppButton>
+                            </div>
+                          </>
+                        )}
+                        {command.error && <div className="inline-error" role="alert">{command.error}</div>}
+                      </div>
+                    )}
                   </div>
                 );
               })}
             </div>
-            {command.error && !changingSlot && (
+            {command.error && !editor && (
               <div className="inline-error" role="alert">
                 {command.error}
               </div>
@@ -575,7 +719,12 @@ function ShiftAgenda({
                   <AppButton
                     variant="quiet"
                     disabled={command.pending}
-                    onClick={() => setAdding(!adding)}
+                    onClick={() => {
+                      setEditor(null);
+                      setBatchSelection(null);
+                      command.setError("");
+                      setAdding(!adding);
+                    }}
                   >
                     ＋ 添加办公人员
                   </AppButton>
@@ -599,7 +748,12 @@ function ShiftAgenda({
                     className="attendance-row-action"
                     aria-expanded={showBatch}
                     disabled={command.pending || (!showBatch && !signable.length)}
-                    onClick={() => setBatchSelection(showBatch ? null : new Set())}
+                    onClick={() => {
+                      setEditor(null);
+                      setAdding(false);
+                      command.setError("");
+                      setBatchSelection(showBatch ? null : new Set());
+                    }}
                   >
                     {showBatch ? "退出批量签到" : "批量签到"}
                   </AppButton>
@@ -615,6 +769,8 @@ function ShiftAgenda({
                       <AppButton
                         variant="primary"
                         className="attendance-row-action"
+                        data-attendance-sign="batch"
+                        data-slot-ids={selected.map(({ slotId }) => slotId).join(",")}
                         disabled={command.pending || !selected.length}
                         onClick={async () => {
                           const result = await action(
@@ -661,59 +817,9 @@ function ShiftAgenda({
                 </AppButton>
               </div>
             )}
-          </>
-        )}
+          </div>
+        </div>
       </div>
-      <AppDialog
-        open={Boolean(changing && changingSlot)}
-        title={changingSlot?.attendanceId ? "更正实际人员" : "选择实际到场人员"}
-        onClose={() => {
-          if (!command.pending) setChanging(null);
-        }}
-      >
-        {changing && changingSlot && (
-          <>
-            <MemberCombobox
-              members={members}
-              value={changing.memberId}
-              onChange={(memberId) => setChanging({ ...changing, memberId })}
-              disabled={command.pending}
-              excluded={[...signedMemberIds].filter(
-                (id) => id !== changingSlot.actualMemberId,
-              )}
-              label="实际到场人员"
-            />
-            {command.error && (
-              <div className="inline-error" role="alert">
-                {command.error}
-              </div>
-            )}
-            <div className="dialog-footer">
-              <AppButton
-                variant="primary"
-                className="attendance-row-action"
-                disabled={
-                  command.pending ||
-                  !!changingSlot.leave ||
-                  !activeMemberIds.has(changing.memberId) ||
-                  signedMemberIds.has(changing.memberId) ||
-                  (!changingSlot.attendanceId && phase !== "current")
-                }
-                onClick={savePersonChange}
-              >
-                {changingSlot.attendanceId ? "保存更正" : "完成选择"}
-              </AppButton>
-              <AppButton
-                variant="quiet"
-                disabled={command.pending}
-                onClick={() => setChanging(null)}
-              >
-                取消
-              </AppButton>
-            </div>
-          </>
-        )}
-      </AppDialog>
       <AppDialog
         open={history}
         title="已撤销与已移除"

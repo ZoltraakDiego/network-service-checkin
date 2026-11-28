@@ -340,11 +340,14 @@ function ReportWorkspace({
         <aside className="file-sidebar">
           <h2>文件目录</h2>
           <p>勾选用于导出，点击名称查看。</p>
+          <div className="file-list" aria-label="可导出的文件">
           {(Object.keys(FILE_LABELS) as ReportFileKey[]).map((key) => (
             <div
-              className={`file-item ${activeFile === key ? "active" : ""}`}
+              className="file-item"
+              data-current={activeFile === key ? "true" : undefined}
               key={key}
             >
+              <span className="file-state" aria-hidden="true" />
               <AppInput
                 type="checkbox"
                 aria-label={`导出 ${FILE_LABELS[key]}`}
@@ -361,6 +364,7 @@ function ReportWorkspace({
               />
               <AppButton
                 variant="quiet"
+                ripple={false}
                 aria-current={activeFile === key ? "true" : undefined}
                 onClick={() => {
                   setActiveFile(key);
@@ -372,6 +376,7 @@ function ReportWorkspace({
               </AppButton>
             </div>
           ))}
+          </div>
           <AppButton
             variant="primary"
             className="wide"
@@ -391,6 +396,7 @@ function ReportWorkspace({
             <AppButton
               variant="quiet"
               className={!showPreview ? "active" : ""}
+              aria-pressed={!showPreview}
               onClick={() => setShowPreview(false)}
             >
               编辑内容
@@ -398,6 +404,7 @@ function ReportWorkspace({
             <AppButton
               variant="quiet"
               className={showPreview ? "active" : ""}
+              aria-pressed={showPreview}
               onClick={() => setShowPreview(true)}
             >
               内容预览

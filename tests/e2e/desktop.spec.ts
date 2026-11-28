@@ -369,11 +369,16 @@ test("默认逐人签到，人员行可直接换人且留存原席位和打卡�
   const change = row.getByRole("button", { name: "更改人员 林清", exact: true });
   await expect(row.getByRole("checkbox")).toHaveCount(0);
   await expect(row.getByRole("button", { name: "签到 林清", exact: true })).toBeEnabled();
+  await page.locator(".page-transition").evaluate((element) =>
+    Promise.allSettled(element.getAnimations().map((animation) => animation.finished)),
+  );
   await change.hover();
+  await expect.poll(() => change.evaluate((button) => button.matches(":hover"))).toBe(true);
   await page.mouse.down();
+  await expect(change).toHaveAttribute("data-pressed", "true");
   await expect.poll(() => change.evaluate((button) => getComputedStyle(button).transform)).not.toBe("none");
   await page.mouse.up();
-  const picker = page.getByRole("dialog", { name: "选择实际到场人员" });
+  const picker = row.locator('[data-attendance-editor="person"]');
   await expect(picker).toBeVisible();
   await member(page, "实际到场人员", "何悦");
   await picker.getByRole("button", { name: "取消", exact: true }).click();
@@ -381,7 +386,7 @@ test("默认逐人签到，人员行可直接换人且留存原席位和打卡�
 
   await change.click();
   await member(page, "实际到场人员", "何悦");
-  await picker.getByRole("button", { name: "完成选择", exact: true }).click();
+  await picker.getByRole("button", { name: "确认换人", exact: true }).click();
   await expect(row.getByText("负责人 · 原排班 林清", { exact: true })).toBeVisible();
   const sign = row.getByRole("button", { name: "签到 何悦", exact: true });
   await sign.click();
@@ -494,9 +499,9 @@ test("写入成功但刷新失败不会报告写入失败或重写", async () =>
   expect(records.filter((r) => r.actualMemberName === "林清")).toHaveLength(1);
 });
 
-test("关键页面在指定分辨率和缩放下留档", async () => {
+test("关键页面在指定分辨率和缩放下留档", async ({}, info) => {
   const { page, app } = await launchFixture();
-  const directory = resolve(__dirname, "screenshots", "v0.6.3");
+  const directory = info.outputPath("screenshots");
   await mkdir(directory, { recursive: true });
   for (const [width, height, scale] of [
     [760, 540, 1],
@@ -544,16 +549,18 @@ test("关键页面在指定分辨率和缩放下留档", async () => {
         ),
       ).toBe(true);
       const sidebar = await page.locator(".app-sidebar").boundingBox();
-      const viewportHeight = await page.evaluate(() => innerHeight);
+      const sidebarBottom = await page.locator(".workspace").evaluate((workspace) =>
+        innerHeight - parseFloat(getComputedStyle(workspace).paddingBottom),
+      );
       expect(
-        Math.abs(sidebar!.y + sidebar!.height - viewportHeight),
+        Math.abs(sidebar!.y + sidebar!.height - sidebarBottom),
       ).toBeLessThanOrEqual(1);
       await page.locator(".app-main").evaluate((el) => {
         el.scrollTop = el.scrollHeight;
       });
       const scrolledSidebar = await page.locator(".app-sidebar").boundingBox();
       expect(
-        Math.abs(scrolledSidebar!.y + scrolledSidebar!.height - viewportHeight),
+        Math.abs(scrolledSidebar!.y + scrolledSidebar!.height - sidebarBottom),
       ).toBeLessThanOrEqual(1);
       await page.locator(".app-main").evaluate((el) => {
         el.scrollTop = 0;
@@ -616,10 +623,12 @@ test("日历按分钟编辑、取消及恢复，重载后保留时间与原 ID",
   await expect(event).toHaveCount(1);
   const shortA = page.locator('.occurrence-event[title*=" 10:22–"]');
   const shortB = page.locator('.occurrence-event[title*=" 10:27–"]');
-  const a = await shortA.boundingBox();
-  const b = await shortB.boundingBox();
+  await page.locator(".page-transition").evaluate((element) =>
+    Promise.allSettled(element.getAnimations().map((animation) => animation.finished)),
+  );
+  const [a, b] = await Promise.all([shortA.boundingBox(), shortB.boundingBox()]);
   expect(a!.y + a!.height).toBeLessThanOrEqual(b!.y + 1);
-  await page.locator(".calendar-toolbar .ui-select-trigger").click();
+  await page.getByRole("combobox", { name: "日历视图", exact: true }).click();
   await page.getByRole("option", { name: "日视图", exact: true }).click();
   await expect(page.locator(".full-calendar")).toBeVisible();
 });
@@ -1016,7 +1025,7 @@ test("增量导入保留学号前导零，老成员可停用和恢复", async ()
 
   await page.reload();
   await nav(page, "成员与排班源");
-  await page.locator(".members-section .ui-select-trigger").click();
+  await page.getByRole("combobox", { name: "成员状态", exact: true }).click();
   await page.getByRole("option", { name: "已停用成员", exact: true }).click();
   await page.getByRole("button", { name: "恢复 陈嘉", exact: true }).click();
   await expect(
@@ -1049,6 +1058,72 @@ test("最近操作撤销后立即刷新当前记录页", async () => {
     .getByRole("button", { name: "关闭", exact: true })
     .click();
   await expect(record).toContainText("已撤销");
+});
+
+test("班次内安排请假代班，保留正式排班人员", async () => {
+  const { page, current, today } = await launchFixture();
+  const row = page.locator(`.attendance-person[data-slot-id="${current.slotIds[0]}"]`);
+  await row.getByRole("button", { name: "办理请假 林清" }).click();
+  const editor = row.locator('[data-attendance-editor="leave"]');
+  await expect(editor).toBeVisible();
+  await member(page, "代班人员（可不选）", "何悦");
+  await editor.getByRole("textbox", { name: "请假原因" }).fill("课程冲突");
+  await editor.getByRole("button", { name: "登记请假" }).click();
+  await expect(row.getByRole("button", { name: "签到 何悦", exact: true })).toBeEnabled();
+  const readSlot = () => page.evaluate(async ({ date, id }) => {
+    const shifts = await window.checkinApi.listOccurrences({ startDate: date, endDate: date });
+    return shifts.flatMap((shift) => shift.slots).find((slot) => slot.id === id);
+  }, { date: today, id: current.slotIds[0]! });
+  expect(await readSlot()).toMatchObject({
+    scheduledMemberName: "林清",
+    leave: { replacementMemberName: "何悦", reason: "课程冲突" },
+  });
+  await row.getByRole("button", { name: "管理请假 林清" }).click();
+  await editor.getByRole("button", { name: "撤销请假" }).click();
+  await expect(row.getByRole("button", { name: "签到 林清", exact: true })).toBeEnabled();
+  expect((await readSlot())?.leave).toBeNull();
+});
+
+test("表盘精确到分钟，右侧抽屉避开 Windows 标题栏", async () => {
+  const { page } = await launchFixture();
+  await nav(page, "日历排班");
+  await page.getByRole("button", { name: /新建班次/ }).click();
+  const drawer = page.getByRole("dialog", { name: "新建班次", exact: true });
+  await expect(drawer).toBeVisible();
+  const geometry = await page.evaluate(() => {
+    const chrome = (navigator as Navigator & {
+      windowControlsOverlay: { getTitlebarAreaRect(): DOMRect };
+    }).windowControlsOverlay.getTitlebarAreaRect();
+    return {
+      chromeBottom: chrome.bottom,
+      headerBottom: document.querySelector(".workspace-header")!.getBoundingClientRect().bottom,
+      drawerTop: document.querySelector(".drawer > .ui-modal")!.getBoundingClientRect().top,
+    };
+  });
+  expect(geometry.chromeBottom).toBeGreaterThan(0);
+  expect(geometry.drawerTop).toBeGreaterThan(Math.max(geometry.chromeBottom, geometry.headerBottom));
+  const overlay = page.locator(".ui-overlay.drawer");
+  await expect(overlay).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(overlay).toHaveCSS("backdrop-filter", "blur(2px)");
+
+  await drawer.getByRole("button", { name: "用时钟选择开始时间" }).click();
+  const clock = page.getByRole("dialog", { name: "选择开始时间" });
+  await expect(clock).toBeVisible();
+  await page.locator(".time-dial-dialog").evaluate((element) =>
+    Promise.allSettled(element.getAnimations().map((animation) => animation.finished)),
+  );
+  const hour = await clock.getByRole("option").filter({ hasText: /^14$/ }).boundingBox();
+  await page.mouse.click(hour!.x + hour!.width / 2, hour!.y + hour!.height / 2);
+  await expect(clock.getByRole("button", { name: "选择小时" })).toHaveText("14");
+  const dial = await clock.locator(".MuiClock-clock").boundingBox();
+  const angle = 13 * (2 * Math.PI / 60);
+  await page.mouse.click(dial!.x + dial!.width / 2 + 80 * Math.sin(angle), dial!.y + dial!.height / 2 - 80 * Math.cos(angle));
+  await expect(clock.getByRole("button", { name: "选择分钟" })).toHaveText("13");
+  await clock.getByRole("button", { name: "确定", exact: true }).click();
+  await expect(clock).not.toBeVisible();
+  const field = drawer.getByRole("group", { name: "开始时间", exact: true });
+  await expect(field.getByRole("spinbutton").first()).toHaveAttribute("aria-valuenow", "14");
+  await expect(field.getByRole("spinbutton").nth(1)).toHaveAttribute("aria-valuenow", "13");
 });
 
 test("0.5.1 二进制产生的真实 v3 数据由候选二进制备份并升级", async () => {
@@ -1180,7 +1255,7 @@ test("0.5.1 二进制产生的真实 v3 数据由候选二进制备份并升级"
     JSON.stringify(
       {
         oldVersion: "0.5.1",
-        newVersion: "0.6.3",
+        newVersion: version,
         before,
         backupManifest: manifest,
         allOriginalColumnsEqual: true,

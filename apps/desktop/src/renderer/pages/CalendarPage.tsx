@@ -586,7 +586,7 @@ function OccurrenceEditor({
     [saving, dirty, confirm],
   );
   useEffect(() => registerNavigationGuard(canClose), [canClose]);
-  async function save() {
+  async function save(dismiss: () => void) {
     if (lock.current) return;
     if (
       !value.date ||
@@ -618,7 +618,7 @@ function OccurrenceEditor({
     setSaving(true);
     setError("");
     try {
-      if (await onSave({ ...value, confirmImpact })) onClose();
+      if (await onSave({ ...value, confirmImpact })) dismiss();
       else setError("未能保存。请检查页面错误提示，当前输入已保留。");
     } finally {
       setSaving(false);
@@ -630,12 +630,10 @@ function OccurrenceEditor({
       open
       title={value.id ? "编辑本次班次" : "新建班次"}
       drawer
-      onClose={() => {
-        void canClose().then((ok) => {
-          if (ok) onClose();
-        });
-      }}
+      beforeClose={canClose}
+      onClose={onClose}
     >
+      {({dismiss, requestClose}) => <>
       <div className="form-grid two">
         <label className="full-width">
           班次名称
@@ -750,18 +748,17 @@ function OccurrenceEditor({
         </div>
       )}
       <div className="dialog-footer">
-        <AppButton variant="primary" pending={saving} onClick={save}>
+        <AppButton variant="primary" pending={saving} onClick={() => save(dismiss)}>
           保存本次安排
         </AppButton>
         <AppButton
           disabled={saving}
-          onClick={async () => {
-            if (await canClose()) onClose();
-          }}
+          onClick={requestClose}
         >
           取消
         </AppButton>
       </div>
+      </>}
     </AppDialog>
   );
 }

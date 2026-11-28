@@ -269,11 +269,7 @@ export function DataPage({
               () => window.checkinApi.saveMember(member),
               "成员资料已保存",
             );
-            if (result) {
-              setEditing(null);
-              return true;
-            }
-            return false;
+            return Boolean(result);
           }}
         />
       )}
@@ -281,9 +277,8 @@ export function DataPage({
         open={Boolean(preview)}
         title="导入预览"
         drawer
-        onClose={() => {
-          if (!command.pending) setPreview(null);
-        }}
+        beforeClose={() => !command.pending}
+        onClose={() => setPreview(null)}
       >
         {preview && (
           <div className="page-stack">
@@ -458,12 +453,10 @@ function MemberEditor({
       open
       title={member.id ? `编辑 ${member.name}` : "新增成员"}
       drawer
-      onClose={() => {
-        void canClose().then((ok) => {
-          if (ok) onCancel();
-        });
-      }}
+      beforeClose={canClose}
+      onClose={onCancel}
     >
+      {({dismiss, requestClose}) => <>
       <div className="form-grid two">
         {fields.map(([key, label]) => (
           <label key={key}>
@@ -492,8 +485,8 @@ function MemberEditor({
             setSaving(true);
             try {
               const { active, ...profile } = value;
-              if (!(await onSave({ ...profile, id: member.id || undefined })))
-                setError("保存失败，输入已保留，请重试。");
+              if (await onSave({ ...profile, id: member.id || undefined })) dismiss();
+              else setError("保存失败，输入已保留，请重试。");
             } finally {
               setSaving(false);
             }
@@ -503,13 +496,12 @@ function MemberEditor({
         </AppButton>
         <AppButton
           disabled={saving}
-          onClick={async () => {
-            if (await canClose()) onCancel();
-          }}
+          onClick={requestClose}
         >
           取消
         </AppButton>
       </div>
+      </>}
     </AppDialog>
   );
 }

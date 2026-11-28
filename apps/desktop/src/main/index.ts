@@ -148,11 +148,11 @@ async function createWindow(): Promise<void> {
     minWidth: 760,
     minHeight: 540,
     show: false,
-    backgroundColor: "#F7F6F2",
+    backgroundColor: "#ffffff",
     autoHideMenuBar: true,
     titleBarStyle: "hidden",
     titleBarOverlay: {
-      color: "#F7F6F2",
+      color: "#ffffff",
       symbolColor: "#292824",
       height: 52,
     },

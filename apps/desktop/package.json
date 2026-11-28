@@ -1,6 +1,6 @@
 {
   "name": "@network-service/checkin-desktop",
-  "version": "0.6.5",
+  "version": "0.7.0",
   "private": true,
   "author": "网络服务小组",
   "description": "网络服务小组签到与月报桌面应用",
@@ -17,11 +17,18 @@
     "test:e2e": "npm run build && playwright test --config ../../tests/e2e/playwright.config.ts"
   },
   "dependencies": {
+    "@emotion/react": "11.14.0",
+    "@emotion/styled": "11.14.1",
     "@fullcalendar/react": "7.1.0",
     "@internationalized/date": "3.12.4",
+    "@material/web": "2.5.0",
+    "@mui/material": "9.6.0",
+    "@mui/x-date-pickers": "9.18.0",
+    "dayjs": "1.11.23",
     "docx": "9.5.1",
     "electron-updater": "6.8.9",
     "exceljs": "4.4.0",
+    "motion": "12.38.0",
     "pizzip": "3.2.0",
     "react": "19.2.8",
     "react-aria-components": "1.21.1",

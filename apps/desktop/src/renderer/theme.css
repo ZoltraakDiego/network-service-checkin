@@ -187,25 +187,6 @@ button:disabled {
     color var(--motion-fast) var(--motion-ease),
     background var(--motion-fast) var(--motion-ease);
 }
-.app-sidebar nav .ui-button::before {
-  position: absolute;
-  inset: 8px auto 8px 0;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-  background: var(--primary);
-  content: "";
-  transform: scaleY(0);
-  transform-origin: center;
-  transition: transform var(--motion-standard) var(--motion-ease);
-}
-.app-sidebar nav .active {
-  background: var(--primary-soft) !important;
-  color: var(--primary) !important;
-  font-weight: 650;
-}
-.app-sidebar nav .active::before {
-  transform: scaleY(1);
-}
 .nav-icon {
   font-family: "Segoe UI Symbol", sans-serif;
   font-size: 19px;
@@ -776,19 +757,19 @@ button:disabled {
   position: fixed;
   inset: 0;
   z-index: 80;
-  background: #29251e52;
+  background: transparent;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 24px;
-  backdrop-filter: blur(1px);
+  backdrop-filter: blur(2px);
   animation: overlay-enter var(--motion-fast) ease-out both;
 }
 .ui-modal {
   background: var(--background);
-  border: 1px solid #bfb7ac;
+  border: 1px solid var(--border);
   border-radius: 10px;
-  box-shadow: 0 20px 80px #221a162e;
+  box-shadow: 0 2px 10px #18221b1f, 0 16px 44px #18221b29;
   width: min(620px, 100%);
   max-height: calc(100dvh - 48px);
   overflow: auto;
@@ -829,19 +810,6 @@ button:disabled {
 .ui-dialog-header > .ui-button {
   font-size: 22px;
   font-weight: 400;
-}
-.ui-overlay.drawer {
-  padding: 0;
-  justify-content: flex-end;
-}
-.drawer > .ui-modal {
-  width: min(580px, calc(100vw - 40px));
-  height: 100dvh;
-  max-height: 100dvh;
-  border-radius: 0;
-  padding: 26px 28px;
-  border: 0;
-  border-left: 1px solid var(--border);
 }
 .dialog-footer {
   display: flex;
@@ -908,20 +876,8 @@ button:disabled {
 .workspace-tabs {
   display: flex;
   align-items: center;
-  gap: 18px;
-  border-bottom: 1px solid var(--border);
+  gap: 6px;
   margin-bottom: 20px;
-}
-.workspace-tabs .ui-button {
-  border: 0;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
-  padding: 8px 2px;
-  background: transparent;
-}
-.workspace-tabs .ui-button.active {
-  border-bottom-color: var(--primary);
-  color: var(--primary);
 }
 .workspace-tabs > span {
   margin-left: auto;
@@ -1195,13 +1151,6 @@ tbody tr:last-child td {
 }
 .attendance-people {
   margin-top: 18px;
-  animation: agenda-expand var(--motion-standard) var(--motion-ease) both;
-}
-@keyframes agenda-expand {
-  from {
-    opacity: 0;
-    transform: translateY(-5px);
-  }
 }
 .attendance-person {
   display: grid;
@@ -1269,7 +1218,7 @@ tbody tr:last-child td {
 }
 .person-status {
   font-size: 12px;
-  transition: color var(--motion-fast) ease-out;
+  transition: color var(--motion-fast) var(--motion-ease);
 }
 .signed-mark {
   color: var(--green);
@@ -1289,7 +1238,7 @@ tbody tr:last-child td {
   }
 }
 .attendance-check-pop {
-  animation: attendance-check-pop 220ms ease-out both;
+  animation: attendance-check-pop var(--motion-standard) var(--motion-ease) both;
 }
 .success-text {
   color: var(--green);

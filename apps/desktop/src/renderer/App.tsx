@@ -1,5 +1,7 @@
 import { BusinessDataContext } from "./data/invalidation";
 import { useCallback, useEffect, useState } from "react";
+import { Palette, type PaletteName } from "./material-palette";
+import { MaterialIcon } from "./material-icons";
 import type {
   AttendanceReminderPayload,
   BootstrapData,
@@ -29,15 +31,15 @@ export type Page =
   | "reports"
   | "data"
   | "settings";
-const navigation: Array<{ key: Page; label: string; icon: string }> = [
-  { key: "checkin", label: "今日签到", icon: "⌂" },
-  { key: "calendar", label: "日历排班", icon: "▦" },
-  { key: "dashboard", label: "工时记录", icon: "☷" },
-  { key: "adjustments", label: "请假与加班", icon: "⇄" },
-  { key: "reports", label: "月度导出", icon: "▤" },
-  { key: "data", label: "成员与排班源", icon: "♧" },
-  { key: "settings", label: "设置", icon: "⚙" },
-];
+const navigation = [
+  { key: "checkin", label: "今日签到", short: "签到", icon: "home" },
+  { key: "calendar", label: "日历排班", short: "排班", icon: "calendar" },
+  { key: "dashboard", label: "工时记录", short: "工时", icon: "clock" },
+  { key: "adjustments", label: "请假与加班", short: "调整", icon: "swap" },
+  { key: "reports", label: "月度导出", short: "月报", icon: "download" },
+  { key: "data", label: "成员与排班源", short: "成员", icon: "folder" },
+  { key: "settings", label: "设置", short: "设置", icon: "settings" },
+] as const;
 
 function playReminderTone(): void {
   try {
@@ -75,16 +77,30 @@ function Workspace() {
   const [data, setData] = useState<BootstrapData | null>(null);
   const [error, setError] = useState("");
   const [collapsed, setCollapsed] = useState(
-    () => window.matchMedia("(max-width: 1250px)").matches,
+    () => window.matchMedia("(max-width: 860px)").matches,
   );
   useEffect(() => {
-    const media = window.matchMedia("(max-width: 1250px)");
+    const media = window.matchMedia("(max-width: 860px)");
     const resize = () => setCollapsed(media.matches);
     media.addEventListener("change", resize);
     return () => media.removeEventListener("change", resize);
   }, []);
   const [filters, setFilters] = useState<RecordFilters>({});
   const [history, setHistory] = useState<OperationEntry[] | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [palette, setPalette] = useState<PaletteName>(() => {
+    try {
+      const saved = localStorage.getItem("network-service-material-palette");
+      if (saved === "lavender" || saved === "salt") return saved;
+    } catch { /* The palette works without access to browser storage. */ }
+    return "citron";
+  });
+  useEffect(() => {
+    document.documentElement.dataset.theme = palette;
+    try {
+      localStorage.setItem("network-service-material-palette", palette);
+    } catch { /* Palette selection still works for this session. */ }
+  }, [palette]);
   const [attendanceReminder, setAttendanceReminder] =
     useState<AttendanceReminderPayload | null>(null);
   const { notify, confirm } = useFeedback();
@@ -180,10 +196,11 @@ function Workspace() {
       <div
         className={"app-shell workspace " + (collapsed ? "nav-collapsed" : "")}
       >
-        <aside className="app-sidebar">
+        <aside className="app-sidebar" id="app-sidebar">
           <AppButton
             variant="quiet"
             className="brand"
+            ripple={false}
             onClick={() => navigate("checkin")}
             aria-label="返回签到首页"
           >
@@ -198,12 +215,12 @@ function Workspace() {
               <small>暨南大学 · 签到与月报</small>
             </span>
           </AppButton>
-          <span className="sidebar-caption">工作区</span>
           <nav aria-label="主导航">
             {navigation.map((item) => (
               <AppButton
                 key={item.key}
                 variant="quiet"
+                ripple={false}
                 aria-label={item.label}
                 aria-current={
                   page === item.key ||
@@ -219,24 +236,28 @@ function Workspace() {
                 }
                 onClick={() => navigate(item.key)}
               >
+                <span className="nav-state" aria-hidden="true" />
                 <span className="nav-icon" aria-hidden="true">
-                  {item.icon}
+                  <MaterialIcon name={item.icon} />
                 </span>
-                <span className="nav-label">{item.label}</span>
+                <span className="nav-label"><span>{item.label}</span><span>{item.short}</span></span>
               </AppButton>
             ))}
           </nav>
           <footer>
             <span className="local-state">
               <i />
-              本地数据 · v{data?.updateState.currentVersion ?? "0.6.4"}
+              {data ? `本地数据 · v${data.updateState.currentVersion}` : "本地数据"}
             </span>
             <AppButton
               variant="quiet"
+              className="rail-toggle"
               aria-label={collapsed ? "展开导航" : "收起导航"}
+              aria-controls="app-sidebar"
+              aria-expanded={!collapsed}
               onClick={() => setCollapsed(!collapsed)}
             >
-              {collapsed ? "»" : "«"}
+              <MaterialIcon name="rail" />
             </AppButton>
           </footer>
         </aside>
@@ -245,10 +266,14 @@ function Workspace() {
             <span>
               网络服务小组 <i>/</i> <strong>{title}</strong>
             </span>
-            <AppButton variant="quiet" onClick={openHistory}>
-              ↶ 最近操作
-            </AppButton>
+            <div className="material-header-actions">
+              <AppButton variant="quiet" onClick={openHistory}><MaterialIcon name="history" />最近操作</AppButton>
+              <AppButton variant="quiet" className="material-palette-trigger" aria-label="切换配色" onClick={() => setPaletteOpen(true)}><MaterialIcon name="palette" /></AppButton>
+            </div>
           </header>
+          <AppDialog open={paletteOpen} title="界面配色" onClose={() => setPaletteOpen(false)}>
+            <Palette value={palette} onChange={setPalette} />
+          </AppDialog>
           {error && (
             <div className="error-banner" role="alert">
               <span>{error}</span>
@@ -288,6 +313,7 @@ function Workspace() {
                     <AppButton
                       variant="quiet"
                       className={page === "dashboard" ? "active" : ""}
+                      aria-pressed={page === "dashboard"}
                       onClick={() => navigate("dashboard")}
                     >
                       工时汇总
@@ -295,6 +321,7 @@ function Workspace() {
                     <AppButton
                       variant="quiet"
                       className={page === "records" ? "active" : ""}
+                      aria-pressed={page === "records"}
                       onClick={() => navigate("records")}
                     >
                       签到明细

@@ -258,10 +258,10 @@ export function RecordDetail({
       open
       title="签到详情与改错"
       drawer
-      onClose={() => {
-        if (!command.pending) onClose();
-      }}
+      beforeClose={() => !command.pending}
+      onClose={onClose}
     >
+      {({dismiss}) => <>
       <div className="page-stack">
         <div className="detail-time">
           {record.date}
@@ -329,7 +329,7 @@ export function RecordDetail({
                       "实际人员已更正",
                     )
                   )
-                    onClose();
+                    dismiss();
                 }}
               >
                 保存更正
@@ -357,7 +357,7 @@ export function RecordDetail({
                         "签到已撤销",
                       )
                     )
-                      onClose();
+                      dismiss();
                   }
                 }}
               >
@@ -381,7 +381,7 @@ export function RecordDetail({
                     "签到已恢复",
                   )
                 )
-                  onClose();
+                  dismiss();
               }}
             >
               恢复签到及原临时席位
@@ -389,6 +389,7 @@ export function RecordDetail({
           )}
         </div>
       </div>
+      </>}
     </AppDialog>
   );
 }
@@ -446,10 +447,10 @@ export function ManualEntry({
       open
       title="补记签到"
       drawer
-      onClose={() => {
-        if (!command.pending) onClose();
-      }}
+      beforeClose={() => !command.pending}
+      onClose={onClose}
     >
+      {({dismiss}) => <>
       <p>
         只关联已有班次。未填历史打卡时刻时，迟到状态保持“人工补记／未判定”。
       </p>
@@ -536,12 +537,13 @@ export function ManualEntry({
                 }),
               "人工补记已保存",
             );
-            if (result) onClose();
+            if (result) dismiss();
           }}
         >
           保存补记
         </AppButton>
       </div>
+      </>}
     </AppDialog>
   );
 }
