@@ -19,8 +19,8 @@ export function DataPage({
   onChanged(): Promise<void>;
 }) {
   const now = new Date();
-  const [month, setMonth] = useState(formatLocalDate(now).slice(0, 7));
   const [effectiveDate, setEffectiveDate] = useState(formatLocalDate(now));
+  const [expiryDate, setExpiryDate] = useState(() => formatLocalDate(new Date(now.getFullYear(), now.getMonth() + 1, 0)));
   const [editing, setEditing] = useState<{
     session: string;
     member: Member;
@@ -40,10 +40,12 @@ export function DataPage({
     setParsing(true);
     setError("");
     try {
+      const start = kind === "schedule" ? effectiveDate : formatLocalDate(now);
       const next = await window.checkinApi.chooseImportPreview({
         kind,
-        month,
-        effectiveDate,
+        month: start.slice(0, 7),
+        effectiveDate: start,
+        expiryDate: kind === "schedule" ? expiryDate : undefined,
       });
       if (next) {
         setPreview(next);
@@ -106,17 +108,8 @@ export function DataPage({
       <div className="source-panels">
         <section>
           <h2>正式排班</h2>
-          <p>选择 Excel，检查新增、差异与关联冲突后再应用。</p>
+          <p>同一份 Excel 可用于多个月份。预览确认后，按表内规则生成有效期内的班次。</p>
           <div className="form-grid two">
-            <label>
-              排班月份
-              <AppInput
-                type="month"
-                aria-label="排班月份"
-                value={month}
-                onChange={(e) => setMonth(e.target.value)}
-              />
-            </label>
             <label>
               生效日期
               <AppInput
@@ -126,12 +119,24 @@ export function DataPage({
                 onChange={(e) => setEffectiveDate(e.target.value)}
               />
             </label>
+            <label>
+              失效日期（含当天）
+              <AppInput
+                type="date"
+                aria-label="失效日期"
+                value={expiryDate}
+                onChange={(e) => setExpiryDate(e.target.value)}
+              />
+            </label>
           </div>
+          {effectiveDate && expiryDate && expiryDate < effectiveDate && (
+            <p className="inline-error" role="alert">失效日期不能早于生效日期。</p>
+          )}
           <div className="button-row">
             <AppButton
               variant="primary"
               pending={parsing}
-              disabled={command.pending || !month || !effectiveDate}
+              disabled={command.pending || !effectiveDate || !expiryDate || expiryDate < effectiveDate}
               onClick={() => choose("schedule")}
             >
               选择排班文件并预览
@@ -285,6 +290,7 @@ export function DataPage({
             <p>
               <strong>{preview.fileName}</strong>
             </p>
+            {preview.period && <p>有效期 {preview.period.effectiveDate} 至 {preview.period.expiryDate}（含首尾）</p>}
             <div className="metric-grid">
               <div>
                 <strong>{preview.additions.length}</strong>

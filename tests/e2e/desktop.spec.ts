@@ -19,7 +19,7 @@ import {
   type Page,
 } from "@playwright/test";
 import { formatLocalDate } from "../../apps/desktop/src/domain/time";
-import { DatabaseStore } from "../../apps/desktop/src/main/database";
+import { DatabaseStore, SCHEMA_VERSION } from "../../apps/desktop/src/main/database";
 import { AttendanceService } from "../../apps/desktop/src/main/services/attendance-service";
 import { MemberService } from "../../apps/desktop/src/main/services/member-service";
 import {
@@ -27,6 +27,7 @@ import {
   addShift,
 } from "../../apps/desktop/src/main/services/test-helpers.test-util";
 import { IPC_CHANNELS } from "../../apps/desktop/src/shared/ipc-channels";
+import { createThreeBlockSchedule } from "../../apps/desktop/src/main/services/schedule-fixture.test-util";
 
 const active: Array<{ app: ElectronApplication; directory: string }> = [];
 test.afterEach(async ({}, info) => {
@@ -43,7 +44,7 @@ test.afterEach(async ({}, info) => {
     await rm(directory, { recursive: true, force: true });
   }
 });
-async function launchFixture() {
+async function launchFixture({ lateOnly = false } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "checkin-v063-e2e-"));
   const data = join(directory, "data");
   await mkdir(data, { recursive: true });
@@ -118,6 +119,18 @@ async function launchFixture() {
     paidMinutes: 5,
     people: ["陈嘉"],
   });
+  if (lateOnly) {
+    store.prepare("UPDATE shifts SET active = 0").run();
+    addShift(store, members, {
+      importId,
+      date: today,
+      kind: "maintenance",
+      startTime: "17:00",
+      endTime: "18:00",
+      paidMinutes: 60,
+      people: ["林清"],
+    });
+  }
   store.close();
   const env = { ...process.env, NODE_ENV: "test" };
   delete env.ELECTRON_RUN_AS_NODE;
@@ -248,15 +261,19 @@ test("650ms 内切页、切月以及正常关窗都会保存最新草稿", async
   await nav(page, "月度导出");
   await expect(advice).toHaveValue("快速切页也应保存");
   await advice.fill("切月前的最后输入");
-  const period = page.getByLabel("所属月份", { exact: true });
-  const value = await period.inputValue();
+  const period = page.getByRole("button", { name: "所属月份", exact: true });
+  const value = formatLocalDate(new Date()).slice(0, 7);
   const [year, month] = value.split("-").map(Number);
   const next = new Date(year!, month!, 1);
-  const nextKey = formatLocalDate(next).slice(0, 7);
-  await period.fill(nextKey);
-  await expect(period).toHaveValue(nextKey);
+  await period.click();
+  const picker = page.getByRole("dialog", { name: "选择所属月份" });
+  if (next.getFullYear() !== year) await picker.getByRole("button", { name: "下一年" }).click();
+  await picker.getByRole("radio").filter({ hasText: new RegExp(`^${next.getMonth() + 1}月$`) }).click();
+  await expect(period).toHaveText(`${next.getFullYear()} 年 ${next.getMonth() + 1} 月`);
   await expect(advice).toHaveValue("");
-  await period.fill(value);
+  await period.click();
+  if (next.getFullYear() !== year) await picker.getByRole("button", { name: "上一年" }).click();
+  await picker.getByRole("radio").filter({ hasText: new RegExp(`^${month}月$`) }).click();
   await expect(advice).toHaveValue("切月前的最后输入");
   await advice.fill("关窗前最后输入");
   await app.evaluate(({ BrowserWindow }) => {
@@ -284,6 +301,7 @@ test("绩效评分的上下箭头按一分调节并自动保存", async () => {
   await nav(page, "月度导出");
   await page.getByRole("button", { name: /全员绩效考核表/ }).click();
   const row = page.getByRole("row").filter({ hasText: "林清" });
+  await expect(page.locator(".performance-editor .table-scroll")).toHaveCSS("border-radius", "16px");
   const attendance = row.getByRole("textbox", { name: "林清 考勤", exact: true });
   const activity = row.getByRole("textbox", { name: "林清 活动", exact: true });
   const incrementAttendance = row.getByRole("button", { name: "增加 林清 考勤", exact: true });
@@ -526,10 +544,20 @@ test("关键页面在指定分辨率和缩放下留档", async ({}, info) => {
     ] as const) {
       await nav(page, name);
       await expect(page.locator(".page-header")).toBeVisible();
+      const nativePickers = page.locator('main input:is([type="month"], [type="date"], [type="time"], [type="datetime-local"]), main select');
+      expect(await nativePickers.evaluateAll((elements) => elements.filter((element) => {
+        // React Aria retains a clipped native date input for autofill and form validation.
+        if (element.closest('[data-testid="hidden-dateinput-container"]')) return false;
+        const rect = element.getBoundingClientRect();
+        const style = getComputedStyle(element);
+        return rect.width >= 10 && rect.height >= 10 && style.visibility === "visible" && Number(style.opacity) > 0;
+      }).map((element) => `${element.tagName} ${element.getAttribute("aria-label") ?? ""}`))).toEqual([]);
       if (name === "日历排班")
         await expect(page.locator(".occurrence-event").first()).toBeAttached();
       if (name === "月度导出")
         await expect(page.getByText("文件目录", { exact: true })).toBeVisible();
+      if (key === "settings")
+        await expect(page.locator(".settings-file-table .file-state").first()).toHaveCSS("position", "static");
       if (key === "members") {
         const controls = await page.locator(".members-toolbar").evaluate((toolbar) =>
           Array.from(toolbar.children, (control) => control.getBoundingClientRect())
@@ -1126,13 +1154,46 @@ test("表盘精确到分钟，右侧抽屉避开 Windows 标题栏", async () =>
   await expect(field.getByRole("spinbutton").nth(1)).toHaveAttribute("aria-valuenow", "13");
 });
 
-test("0.5.1 二进制产生的真实 v3 数据由候选二进制备份并升级", async () => {
+test("首页时钟仅在跨分钟时翻动变化的数字", async () => {
+  const { page } = await launchFixture();
+  const start = new Date();
+  start.setHours(14, 19, 58, 0);
+  await page.clock.install({ time: start });
+  await page.reload();
+  const clock = page.locator(".minute-clock");
+  await expect(clock).toHaveAttribute("datetime", "14:19");
+  await expect(clock.locator(".minute-clock-motion")).toHaveCount(0);
+  await page.clock.runFor(2500);
+  await expect(clock).toHaveAttribute("datetime", "14:20");
+  await expect(clock.locator(".minute-clock-motion")).toHaveCount(2);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(clock.locator(".minute-clock-motion").first()).toHaveCSS("display", "none");
+});
+
+test("日历自动定位到当前周最早的晚班", async () => {
+  const { page } = await launchFixture({ lateOnly: true });
+  await nav(page, "日历排班");
+  const event = page.locator(".occurrence-event");
+  await expect(event).toHaveCount(1);
+  await expect(event).toHaveAttribute("title", /17:00–18:00/);
+  await expect.poll(async () => event.evaluate((element) => {
+    const row = element.getBoundingClientRect();
+    const calendar = element.closest(".full-calendar")!.getBoundingClientRect();
+    return row.top >= calendar.top && row.bottom <= Math.min(calendar.bottom, innerHeight);
+  })).toBe(true);
+});
+
+for (const [oldVersion, oldSchema, oldDirectory] of [
+  ["0.5.1", 3, "../../.tmp/v051-binary"],
+  ["0.7.0", 4, "../../apps/desktop/release/candidate-0.7.0/win-unpacked"],
+] as const) test(`${oldVersion} 二进制产生的真实数据由候选二进制备份并升级`, async () => {
   const { version } = JSON.parse(
     await readFile(resolve(__dirname, "../../package.json"), "utf8"),
   ) as { version: string };
   const oldExe = resolve(
     __dirname,
-    "../../.tmp/v051-binary/网络服务小组签到与月报.exe",
+    oldDirectory,
+    "网络服务小组签到与月报.exe",
   );
   const candidateExe = resolve(
     __dirname,
@@ -1140,7 +1201,7 @@ test("0.5.1 二进制产生的真实 v3 数据由候选二进制备份并升级"
   );
   test.skip(
     !existsSync(oldExe) || !existsSync(candidateExe),
-    `先保留 0.5.1 解包目录并构建 ${version} 候选包`,
+    `先保留 ${oldVersion} 解包目录并构建 ${version} 候选包`,
   );
   const directory = await mkdtemp(join(tmpdir(), "checkin-binary-upgrade-"));
   const env = { ...process.env, NODE_ENV: "test" };
@@ -1153,9 +1214,22 @@ test("0.5.1 二进制产生的真实 v3 数据由候选二进制备份并升级"
   ];
   const old = await electron.launch({ executablePath: oldExe, args, env });
   try {
-    expect(await old.evaluate(({ app }) => app.getVersion())).toBe("0.5.1");
+    expect(await old.evaluate(({ app }) => app.getVersion())).toBe(oldVersion);
     const page = await old.firstWindow();
     await page.waitForFunction(() => Boolean(window.checkinApi));
+    if (oldSchema === 4) {
+      const schedulePath = join(directory, "旧版正式排班.xlsx");
+      await createThreeBlockSchedule(schedulePath);
+      await old.evaluate(({ dialog }, path) => {
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
+      }, schedulePath);
+      await page.evaluate(async () => {
+        const input = { kind: "schedule" as const, month: "2099-09", effectiveDate: "2099-09-05" };
+        const preview = await window.checkinApi.chooseImportPreview(input);
+        if (!preview) throw new Error("旧版正式排班未导入");
+        await window.checkinApi.applyImportPreview({ id: preview.id, resolutions: {} });
+      });
+    }
     await page.evaluate(async () => {
       const member = await window.checkinApi.saveMember({
         name: "旧版验收成员",
@@ -1184,6 +1258,7 @@ test("0.5.1 二进制产生的真实 v3 数据由候选二进制备份并升级"
   const previous = new DatabaseSync(database, { readOnly: true });
   const tables = [
     "members",
+    "schedule_imports",
     "shifts",
     "shift_slots",
     "attendance_records",
@@ -1195,7 +1270,7 @@ test("0.5.1 二进制产生的真实 v3 数据由候选二进制备份并升级"
       previous.prepare("SELECT * FROM " + name + " ORDER BY id").all(),
     ]),
   );
-  expect(previous.prepare("PRAGMA user_version").get()!.user_version).toBe(3);
+  expect(previous.prepare("PRAGMA user_version").get()!.user_version).toBe(oldSchema);
   previous.close();
   const app = await electron.launch({
     executablePath: candidateExe,
@@ -1234,7 +1309,12 @@ test("0.5.1 二进制产生的真实 v3 数据由候选二进制备份并升级"
           .all(),
       ).toEqual(before[table]);
     }
-    expect(probe.prepare("PRAGMA user_version").get()!.user_version).toBe(4);
+    expect(probe.prepare("PRAGMA user_version").get()!.user_version).toBe(SCHEMA_VERSION);
+    if (oldSchema === 4) {
+      expect(probe.prepare("SELECT effective_date, expiry_date FROM schedule_import_periods").all()).toEqual([
+        { effective_date: "2099-09-05", expiry_date: "2099-09-30" },
+      ]);
+    }
   } finally {
     probe.close();
   }
@@ -1247,14 +1327,14 @@ test("0.5.1 二进制产生的真实 v3 数据由候选二进制备份并升级"
   const backup = new DatabaseSync(join(upgrades, folders[0]!, "app.sqlite3"), {
     readOnly: true,
   });
-  expect(backup.prepare("PRAGMA user_version").get()!.user_version).toBe(3);
+  expect(backup.prepare("PRAGMA user_version").get()!.user_version).toBe(oldSchema);
   backup.close();
   await mkdir(resolve(__dirname, "../../.tmp/validation"), { recursive: true });
   await writeFile(
-    resolve(__dirname, "../../.tmp/validation/binary-upgrade.json"),
+    resolve(__dirname, `../../.tmp/validation/binary-upgrade-${oldVersion}.json`),
     JSON.stringify(
       {
-        oldVersion: "0.5.1",
+        oldVersion,
         newVersion: version,
         before,
         backupManifest: manifest,

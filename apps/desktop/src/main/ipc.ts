@@ -267,6 +267,7 @@ export function registerIpcHandlers(context: ServiceContext): void {
         kind: z.enum(["schedule", "members"]),
         month: z.string().regex(/^\d{4}-\d{2}$/),
         effectiveDate: isoDate,
+        expiryDate: isoDate.optional(),
       })
       .parse(input);
     const selected = await dialog.showOpenDialog({
@@ -490,6 +491,7 @@ export function registerIpcHandlers(context: ServiceContext): void {
       .object({
         month: z.string().regex(/^\d{4}-\d{2}$/),
         effectiveDate: isoDate,
+        expiryDate: isoDate.optional(),
       })
       .parse(input);
     const result = await dialog.showOpenDialog({
@@ -503,6 +505,10 @@ export function registerIpcHandlers(context: ServiceContext): void {
       parsed.month,
       parsed.effectiveDate,
       context.settings.get(),
+      {},
+      undefined,
+      undefined,
+      parsed.expiryDate,
     );
   });
   invoke(IPC_CHANNELS.saveImportTemplate, async (templateKind) => {

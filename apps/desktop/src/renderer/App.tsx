@@ -365,52 +365,33 @@ function Workspace() {
             )}
           </main>
         </div>
-        {attendanceReminder && (
-          <div
-            className="attendance-reminder-overlay"
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="attendance-reminder-title"
-          >
-            <div className="attendance-reminder-rings" aria-hidden="true" />
-            <section className="attendance-reminder-card">
-              <span className="attendance-reminder-icon" aria-hidden="true">
-                !
-              </span>
-              <div>
-                <p>开班已满 15 分钟</p>
-                <h2 id="attendance-reminder-title">
-                  {attendanceReminder.totalPending} 人尚未签到
-                </h2>
-                <div className="attendance-reminder-shifts">
-                  {attendanceReminder.shifts.map((shift) => (
-                    <p key={shift.id}>
-                      <strong>{shift.label}</strong>
-                      <span>
-                        {shift.startTime}–{shift.endTime} ·{" "}
-                        {shift.pendingNames.join("、")}
-                      </span>
-                    </p>
-                  ))}
-                </div>
-              </div>
-              <div className="button-row">
-                <AppButton
-                  variant="primary"
-                  onClick={() => {
-                    setAttendanceReminder(null);
-                    void navigate("checkin");
-                  }}
-                >
-                  去签到
-                </AppButton>
-                <AppButton onClick={() => setAttendanceReminder(null)}>
-                  关闭提醒
-                </AppButton>
-              </div>
-            </section>
-          </div>
-        )}
+        <AppDialog
+          open={attendanceReminder !== null}
+          role="alertdialog"
+          title={attendanceReminder ? `${attendanceReminder.totalPending} 人尚未签到` : "签到提醒"}
+          className="attendance-reminder-dialog"
+          onClose={() => setAttendanceReminder((current) => current === attendanceReminder ? null : current)}
+        >
+          {({ dismiss, requestClose }) => attendanceReminder && <>
+            <p className="reminder-summary"><MaterialIcon name="bell" />开班已满 15 分钟</p>
+            <ul className="attendance-reminder-shifts">
+              {attendanceReminder.shifts.map((shift) => (
+                <li key={shift.id}>
+                  <strong>{shift.label}</strong>
+                  <time>{shift.startTime}–{shift.endTime}</time>
+                  <span>{shift.pendingNames.join("、")}</span>
+                </li>
+              ))}
+            </ul>
+            <div className="attendance-reminder-actions">
+              <AppButton variant="quiet" onClick={requestClose}>关闭提醒</AppButton>
+              <AppButton variant="primary" onClick={() => dismiss(() => {
+                setAttendanceReminder((current) => current === attendanceReminder ? null : current);
+                void navigate("checkin");
+              })}>去签到</AppButton>
+            </div>
+          </>}
+        </AppDialog>
         <AppDialog
           open={history !== null}
           title="最近操作"

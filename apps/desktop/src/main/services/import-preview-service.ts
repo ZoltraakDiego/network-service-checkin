@@ -4,8 +4,8 @@ import { basename } from "node:path";
 import type { ImportPreview } from "../../shared/contracts";
 import { formatLocalDateTimeKey } from "../../domain/time";
 import type { DatabaseStore } from "../database";
-import { parseScheduleWorkbook } from "./schedule-parser";
-import type { ScheduleService } from "./schedule-service";
+import { parseSchedulePeriod, schedulePeriod } from "./schedule-parser";
+import { originalShift, overlappingFormalShifts, scheduleKey, type ScheduleService } from "./schedule-service";
 import type { MemberService } from "./member-service";
 import type { SettingsService } from "./settings-service";
 
@@ -15,6 +15,7 @@ type Pending = {
   hash: string;
   month: string;
   effectiveDate: string;
+  expiryDate?: string;
 };
 export class ImportPreviewService {
   private pending = new Map<string, Pending>();
@@ -33,6 +34,7 @@ export class ImportPreviewService {
       kind: "schedule" | "members";
       month: string;
       effectiveDate: string;
+      expiryDate?: string;
     },
   ): Promise<ImportPreview> {
     this.store.captureSources();
@@ -67,7 +69,9 @@ export class ImportPreviewService {
       if (new Set(inputs.map((m) => m.name)).size !== inputs.length)
         preview.warnings.push("文件有重复姓名，应用前请先修正源文件");
     } else {
-      const parsed = await parseScheduleWorkbook(path, input.month);
+      const period = schedulePeriod(input.month, input.effectiveDate, input.expiryDate);
+      preview.period = period;
+      const parsed = await parseSchedulePeriod(path, period);
       preview.warnings.push(...parsed.warnings);
       for (const name of new Set(
         parsed.shifts
@@ -80,37 +84,14 @@ export class ImportPreviewService {
             description: "同名成员“" + name + "”无法唯一对应，请先整理成员资料",
             canReplace: false,
           });
-      const rows = this.store
-        .prepare(
-          `SELECT s.id,s.date,s.kind,s.start_time,s.end_time,s.revision,s.cancelled,src.payload_json,
-        EXISTS(SELECT 1 FROM attendance_records ar WHERE ar.shift_id=s.id) AS historical,
-        EXISTS(SELECT 1 FROM shift_slots ss WHERE ss.shift_id=s.id AND ss.slot_source='manual' AND ss.is_vacant=0) AS staffing,
-        EXISTS(SELECT 1 FROM leave_records lr JOIN shift_slots ss ON ss.id=lr.shift_slot_id WHERE ss.shift_id=s.id AND lr.status='active') AS leaves
-        FROM shifts s JOIN schedule_imports si ON si.id=s.schedule_import_id LEFT JOIN shift_sources src ON src.shift_id=s.id
-        WHERE si.source_type='file' AND (s.active=1 OR s.cancelled=1) AND (s.date>=? AND s.date LIKE ? OR json_extract(src.payload_json,'$.date')>=? AND json_extract(src.payload_json,'$.date') LIKE ?)`,
-        )
-        .all(
-          input.effectiveDate,
-          `${input.month}-%`,
-          input.effectiveDate,
-          `${input.month}-%`,
-        ) as Array<Record<string, string | number | null>>;
+      const rows = overlappingFormalShifts(this.store, period);
+      const newKeys = new Set(parsed.shifts.map(scheduleKey));
+      const grouped = new Map<string, typeof rows>();
       for (const row of rows) {
-        const original = row.payload_json
-          ? JSON.parse(String(row.payload_json))
-          : {
-              date: row.date,
-              kind: row.kind,
-              startTime: row.start_time,
-              endTime: row.end_time,
-            };
-        const match = parsed.shifts.find(
-          (d) =>
-            d.date === original.date &&
-            d.kind === original.kind &&
-            d.startTime === original.startTime &&
-            d.endTime === original.endTime,
-        );
+        const original = originalShift(row);
+        const key = scheduleKey(original);
+        grouped.set(key, [...(grouped.get(key) ?? []), row]);
+        const match = newKeys.has(key);
         const changed =
           Boolean(row.cancelled) ||
           original.date !== row.date ||
@@ -128,25 +109,8 @@ export class ImportPreviewService {
             canReplace: !historical && !row.leaves,
           });
       }
-      for (const shift of parsed.shifts.filter(
-        (s) => s.date >= input.effectiveDate,
-      )) {
-        const matches = rows.filter((r) => {
-          const original = r.payload_json
-            ? JSON.parse(String(r.payload_json))
-            : {
-                date: r.date,
-                kind: r.kind,
-                startTime: r.start_time,
-                endTime: r.end_time,
-              };
-          return (
-            original.date === shift.date &&
-            original.kind === shift.kind &&
-            original.startTime === shift.startTime &&
-            original.endTime === shift.endTime
-          );
-        });
+      for (const shift of parsed.shifts) {
+        const matches = grouped.get(scheduleKey(shift)) ?? [];
         const text = `${shift.date} ${shift.label} ${shift.startTime}-${shift.endTime} · ${shift.people.join("、")}`;
         (matches.length ? preview.updates : preview.additions).push(text);
         if (matches.length > 1) {
@@ -185,6 +149,7 @@ export class ImportPreviewService {
       hash,
       month: input.month,
       effectiveDate: input.effectiveDate,
+      expiryDate: input.expiryDate,
     });
     return preview;
   }
@@ -235,6 +200,7 @@ export class ImportPreviewService {
           input.resolutions,
           pending.preview.dataRevision,
           pending.hash,
+          pending.expiryDate,
         );
         message = `排班已应用：${result.shiftCount} 个班次、${result.slotCount} 个席位`;
       } else {

@@ -263,6 +263,7 @@ export interface ScheduleImportResult {
   fileName: string;
   month: string;
   effectiveDate: string;
+  expiryDate: string;
   shiftCount: number;
   slotCount: number;
   createdMembers: string[];
@@ -422,6 +423,7 @@ export interface CheckinApi {
     kind: "schedule" | "members";
     month: string;
     effectiveDate: string;
+    expiryDate?: string;
   }): Promise<ImportPreview | null>;
   applyImportPreview(input: {
     id: string;
@@ -475,6 +477,7 @@ export interface CheckinApi {
   chooseAndImportSchedule(input: {
     month: string;
     effectiveDate: string;
+    expiryDate?: string;
   }): Promise<ScheduleImportResult | null>;
   saveImportTemplate(kind: "schedule" | "members"): Promise<string | null>;
   chooseAndImportMembers(): Promise<{
@@ -597,6 +600,7 @@ export interface OperationResult {
 }
 export interface ImportPreview {
   id: string;
+  period?: { effectiveDate: string; expiryDate: string };
   kind: "schedule" | "members";
   fileName: string;
   dataRevision: number;

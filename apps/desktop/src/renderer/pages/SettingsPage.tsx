@@ -531,7 +531,6 @@ export function SettingsPage({
         <div className="settings-section-heading">
           <div>
             <h2>当前使用的文件</h2>
-            <p>排班和员工文件在导入时复制到应用数据目录。</p>
           </div>
         </div>
         <div className="table-scroll">
@@ -548,7 +547,7 @@ export function SettingsPage({
             </thead>
             <tbody>
               {sourceFiles.map(({ type, file, emptyText }) => (
-                <tr key={`${type}-${file?.path ?? "empty"}`}>
+                <tr key={`${type}-${file?.path ?? "empty"}-${file?.detail ?? ""}`}>
                   <td>{type}</td>
                   <td>
                     {file ? (

@@ -120,6 +120,7 @@ export function CalendarPage({
   const [loadError, setLoadError] = useState("");
   const [loading, setLoading] = useState(true);
   const request = useRef(0);
+  const positionedRange = useRef("");
   const { confirm } = useFeedback();
   const load = useCallback(async () => {
     const token = ++request.current;
@@ -135,6 +136,18 @@ export function CalendarPage({
           old ? (rows.find((s) => s.id === old.id) ?? null) : null,
         );
         setLoadError("");
+        const rangeKey = `${range.startDate}/${range.endDate}`;
+        if (positionedRange.current !== rangeKey) {
+          positionedRange.current = rangeKey;
+          const earliest = rows.filter((shift) => shift.active).map((shift) => shift.startTime).sort()[0];
+          if (earliest && earliest >= "14:00") {
+            window.requestAnimationFrame(() => {
+              if (token === request.current) {
+                calendar.current?.getApi().scrollToTime({ hours: Number(earliest.slice(0, 2)) - 1 });
+              }
+            });
+          }
+        }
       }
     } catch (e) {
       if (token === request.current) setLoadError(errorMessage(e));

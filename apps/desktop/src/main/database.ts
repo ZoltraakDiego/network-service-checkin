@@ -8,7 +8,7 @@ import {
 } from "node:fs";
 import { dirname } from "node:path";
 
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 export const MIGRATION_1 = `
 CREATE TABLE IF NOT EXISTS members (
@@ -414,6 +414,30 @@ export class DatabaseStore {
           }
         }
         this.connectionValue.exec("PRAGMA user_version = 4");
+      });
+    }
+    if (row.user_version < 5) {
+      this.transaction(() => {
+        this.connectionValue.exec(`
+          CREATE TABLE schedule_import_periods (
+            id INTEGER PRIMARY KEY,
+            import_id TEXT NOT NULL REFERENCES schedule_imports(id),
+            effective_date TEXT NOT NULL,
+            expiry_date TEXT NOT NULL CHECK(expiry_date >= effective_date),
+            applied_at TEXT NOT NULL,
+            UNIQUE(import_id, effective_date, expiry_date)
+          );
+          INSERT INTO schedule_import_periods(import_id, effective_date, expiry_date, applied_at)
+          SELECT id, MAX(effective_date, month || '-01'), date(month || '-01', '+1 month', '-1 day'), imported_at
+          FROM schedule_imports
+          WHERE source_type = 'file' AND effective_date <= date(month || '-01', '+1 month', '-1 day');
+          PRAGMA user_version = 5;
+        `);
+        for (const action of ["INSERT", "UPDATE", "DELETE"]) {
+          this.connectionValue.exec(`CREATE TRIGGER dv_schedule_import_periods_${action}
+            AFTER ${action} ON schedule_import_periods
+            BEGIN UPDATE data_version SET revision = revision + 1 WHERE id = 1; END`);
+        }
       });
     }
   }

@@ -10,6 +10,7 @@ type ScheduleSourceRow = {
   source_path: string;
   month: string;
   effective_date: string;
+  expiry_date: string | null;
   imported_at: string;
 };
 
@@ -35,12 +36,18 @@ export class StorageService {
   async overview(): Promise<StorageOverview> {
     const activeScheduleRows = this.store
       .prepare(`
-        SELECT si.source_name, si.source_path, si.month, si.effective_date, si.imported_at
+        SELECT si.source_name, si.source_path, si.month, COALESCE(p.applied_at, si.imported_at) AS imported_at,
+          COALESCE(p.effective_date, si.effective_date) AS effective_date, p.expiry_date
         FROM schedule_imports si
+        LEFT JOIN schedule_import_periods p ON p.import_id = si.id
         WHERE si.source_type = 'file' AND EXISTS (
           SELECT 1 FROM shifts s WHERE s.schedule_import_id = si.id AND s.active = 1
+            AND (p.id IS NULL OR s.date BETWEEN p.effective_date AND p.expiry_date OR EXISTS (
+              SELECT 1 FROM shift_sources src WHERE src.shift_id = s.id
+                AND json_extract(src.payload_json, '$.date') BETWEEN p.effective_date AND p.expiry_date
+            ))
         )
-        ORDER BY si.month DESC, si.imported_at DESC
+        ORDER BY effective_date DESC, si.imported_at DESC, p.id DESC
       `)
       .all() as unknown as ScheduleSourceRow[];
     const latestMemberRow = this.store
@@ -62,7 +69,8 @@ export class StorageService {
       settings: this.settings.getStorage(),
       activeScheduleFiles: await Promise.all(
         activeScheduleRows.map((row) =>
-          this.fileInfo(row.source_name, row.source_path, row.imported_at, `${row.month} · ${row.effective_date} 生效`),
+          this.fileInfo(row.source_name, row.source_path, row.imported_at,
+            row.expiry_date ? `${row.effective_date} 至 ${row.expiry_date}` : `${row.month} · ${row.effective_date} 生效`),
         ),
       ),
       latestMemberFile: latestMemberRow

@@ -893,12 +893,17 @@ export class ReportService {
     const month = `${draft.year}-${String(draft.month).padStart(2, "0")}`;
     const source = this.store
       .prepare(
-        `SELECT source_path
-         FROM schedule_imports
-         WHERE source_type = 'file' AND month BETWEEN ? AND ? AND effective_date <= ?
-         ORDER BY (month = ?) DESC, imported_at DESC, rowid DESC LIMIT 1`,
+        `SELECT si.source_path
+         FROM schedule_imports si
+         LEFT JOIN schedule_import_periods p ON p.import_id = si.id
+         WHERE si.source_type = 'file'
+           AND (p.id IS NOT NULL OR si.effective_date <= date(si.month || '-01', '+1 month', '-1 day'))
+           AND COALESCE(p.effective_date, MAX(si.effective_date, si.month || '-01')) <= ?
+           AND COALESCE(p.expiry_date, date(si.month || '-01', '+1 month', '-1 day')) >= ?
+         ORDER BY (COALESCE(p.expiry_date, date(si.month || '-01', '+1 month', '-1 day')) >= ?) DESC,
+           COALESCE(p.applied_at, si.imported_at) DESC, (si.month = ?) DESC, p.id DESC, si.rowid DESC LIMIT 1`,
       )
-      .get(draft.startDate.slice(0, 7), draft.endDate.slice(0, 7), draft.endDate, month) as
+      .get(draft.endDate, draft.startDate, draft.endDate, month) as
       | { source_path: string }
       | undefined;
     if (!source) return { area: null, warning: "统计范围内没有导入正式排班 Excel" };

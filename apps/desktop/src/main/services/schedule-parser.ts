@@ -17,6 +17,34 @@ export interface ParsedSchedule {
   warnings: string[];
 }
 
+export interface SchedulePeriod {
+  effectiveDate: string;
+  expiryDate: string;
+}
+
+export function schedulePeriod(month: string, effectiveDate: string, expiryDate?: string): SchedulePeriod {
+  if (!/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(month)) throw new Error("排班月份无效");
+  const valid = (date: string) => {
+    if (!/^[1-9]\d{3}-\d{2}-\d{2}$/.test(date)) return false;
+    const value = new Date(`${date}T00:00:00Z`);
+    return Number.isFinite(value.getTime()) && value.toISOString().slice(0, 10) === date;
+  };
+  if (!valid(effectiveDate) || (expiryDate !== undefined && !valid(expiryDate))) {
+    throw new Error("排班生效日期或失效日期无效");
+  }
+  if (expiryDate !== undefined) {
+    if (effectiveDate.slice(0, 7) !== month) throw new Error("排班月份必须与生效日期相同");
+    if (expiryDate < effectiveDate) throw new Error("失效日期不能早于生效日期");
+    return { effectiveDate, expiryDate };
+  }
+  const first = `${month}-01`;
+  const last = new Date(`${first}T00:00:00Z`);
+  last.setUTCMonth(last.getUTCMonth() + 1, 0);
+  const end = last.toISOString().slice(0, 10);
+  if (effectiveDate > end) throw new Error("生效日期超出排班月份");
+  return { effectiveDate: effectiveDate < first ? first : effectiveDate, expiryDate: end };
+}
+
 const DAY_TOKENS: Array<{ weekday: number; tokens: string[] }> = [
   { weekday: 1, tokens: ["周一", "星期一", "礼拜一"] },
   { weekday: 2, tokens: ["周二", "星期二", "礼拜二"] },
@@ -203,16 +231,43 @@ function mergeDefinitions(definitions: ParsedShiftDefinition[]): ParsedShiftDefi
 }
 
 export async function parseScheduleWorkbook(filePath: string, monthValue: string): Promise<ParsedSchedule> {
+  return parseScheduleMonth(await readScheduleSheet(filePath), monthValue);
+}
+
+export async function parseSchedulePeriod(filePath: string, period: SchedulePeriod): Promise<ParsedSchedule> {
+  const worksheet = await readScheduleSheet(filePath);
+  const fromMonth = period.effectiveDate.slice(0, 7);
+  const untilMonth = period.expiryDate.slice(0, 7);
+  const cursor = new Date(`${fromMonth}-01T00:00:00Z`);
+  const shifts: ParsedShiftDefinition[] = [];
+  const warnings = new Set<string>();
+  for (let month = fromMonth; month <= untilMonth; ) {
+    const parsed = parseScheduleMonth(worksheet, month, period);
+    shifts.push(...parsed.shifts);
+    for (const warning of parsed.warnings) warnings.add(warning);
+    if (month === untilMonth) break;
+    cursor.setUTCMonth(cursor.getUTCMonth() + 1);
+    month = cursor.toISOString().slice(0, 7);
+  }
+  if (!shifts.length) throw new Error("所选日期范围内没有班次，请检查排班文件和有效期");
+  return { shifts, warnings: [...warnings] };
+}
+
+async function readScheduleSheet(filePath: string): Promise<ExcelJS.Worksheet> {
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.readFile(filePath);
+  const worksheet = workbook.worksheets[0];
+  if (!worksheet) throw new Error("排班文件没有工作表");
+  return worksheet;
+}
+
+function parseScheduleMonth(worksheet: ExcelJS.Worksheet, monthValue: string, period?: SchedulePeriod): ParsedSchedule {
   const match = /^(\d{4})-(\d{2})$/.exec(monthValue);
   if (!match?.[1] || !match[2]) throw new Error("排班月份必须使用 YYYY-MM");
   const year = Number(match[1]);
   const month = Number(match[2]);
   if (month < 1 || month > 12) throw new Error("排班月份无效");
 
-  const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.readFile(filePath);
-  const worksheet = workbook.worksheets[0];
-  if (!worksheet) throw new Error("排班文件没有工作表");
   const sections = sectionRows(worksheet);
   const warnings: string[] = [];
   const definitions: ParsedShiftDefinition[] = [];
@@ -269,7 +324,8 @@ export async function parseScheduleWorkbook(filePath: string, monthValue: string
     }
   }
 
-  const merged = mergeDefinitions(definitions);
+  const inPeriod = (date: string) => !period || (date >= period.effectiveDate && date <= period.expiryDate);
+  const merged = mergeDefinitions(definitions).filter((shift) => inPeriod(shift.date));
   if (!sections.some((section) => section.kind === "desk")) warnings.push("未识别“工作日坐班”区域");
   if (!sections.some((section) => section.kind === "maintenance")) warnings.push("未识别“维修班”区域");
   if (!sections.some((section) => section.kind === "weekend")) warnings.push("未识别“周末坐班”区域");
@@ -277,9 +333,9 @@ export async function parseScheduleWorkbook(filePath: string, monthValue: string
     if (datesForWeekday(year, month, weekday).length === 5) {
       const fifth = nthWeekdayDate(year, month, weekday, 5);
       const hasFifth = merged.some((shift) => shift.kind === "weekend" && shift.date === fifth);
-      if (!hasFifth) warnings.push(`${fifth} 是当月第 5 个${weekday === 6 ? "周六" : "周日"}，排班表未提供名单，保持未排`);
+      if (!hasFifth && fifth && inPeriod(fifth)) warnings.push(`${fifth} 是当月第 5 个${weekday === 6 ? "周六" : "周日"}，排班表未提供名单，保持未排`);
     }
   }
-  if (merged.length === 0) throw new Error("未从排班表识别出任何班次，请检查三块区域标签、星期表头和时间格式");
+  if (!period && merged.length === 0) throw new Error("未从排班表识别出任何班次，请检查三块区域标签、星期表头和时间格式");
   return { shifts: merged, warnings: [...new Set(warnings)] };
 }

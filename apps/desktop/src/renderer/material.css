@@ -226,6 +226,27 @@ body { min-width: 0; transition: background var(--motion-slow) var(--motion-ease
 .time-dial-readout .ui-button[aria-pressed="true"] { background: var(--control-fill); color: var(--on-secondary); }
 .material-time-clock { margin: 0 auto; }
 .time-dial-actions { display: flex; justify-content: flex-end; gap: 7px; }
+
+.ui-month-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 42px;
+  padding: 7px 11px;
+  border: 1px solid var(--control-border);
+  border-radius: 13px;
+  background: var(--surface);
+  color: var(--text);
+  white-space: nowrap;
+  font: inherit;
+}
+.ui-month-trigger[data-hovered], .ui-month-trigger[aria-expanded="true"] { background: var(--control-hover-fill); }
+.ui-month-trigger .material-icon { width: 17px; height: 17px; color: var(--muted); }
+.ui-month-popover { width: 272px; max-width: calc(100vw - 28px); padding: 8px; }
+.ui-month-heading { display: flex; align-items: center; justify-content: space-between; padding: 2px 6px; color: var(--on-secondary); }
+.month-year-prev .material-icon { transform: rotate(90deg); }
+.month-year-next .material-icon { transform: rotate(-90deg); }
 .ui-select.ui-material-select {
   --md-outlined-select-text-field-container-shape: 13px;
   --md-outlined-select-text-field-container-height: 42px;
@@ -324,6 +345,23 @@ body { min-width: 0; transition: background var(--motion-slow) var(--motion-ease
   to { clip-path: var(--drawer-edge-clip); opacity: .2; }
 }
 
+.ui-modal.attendance-reminder-dialog { width: min(472px, 100%); }
+.attendance-reminder-dialog .reminder-summary { display: inline-flex; align-items: center; gap: 7px; margin: 0 0 14px; padding: 5px 10px; border-radius: 100px; background: var(--peach); color: var(--peach-ink); font-size: 12px; font-weight: 650; }
+.reminder-summary .material-icon { width: 16px; height: 16px; }
+.attendance-reminder-shifts { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; }
+.attendance-reminder-shifts li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 11px 13px; border: 1px solid var(--border); border-radius: 15px; background: var(--sidebar); }
+.attendance-reminder-shifts time, .attendance-reminder-shifts span { color: var(--muted); font-size: 12px; }
+.attendance-reminder-shifts time { font-variant-numeric: tabular-nums; }
+.attendance-reminder-shifts span { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.attendance-reminder-actions { display: flex; justify-content: flex-end; gap: 7px; margin-top: 18px; }
+
+.table-scroll { border: 1px solid var(--border); border-radius: 16px; scrollbar-width: thin; scrollbar-color: var(--control-border) var(--surface); }
+.table-scroll thead th { background: var(--surface-high); color: var(--on-secondary); }
+.table-scroll tbody tr:is(:hover, :focus-within) { background: var(--control-hover-fill); }
+.score-table th, .score-table td { padding-inline: 11px; }
+.score-table td:first-child small { color: var(--muted); }
+.score-table td:last-child strong { display: inline-block; min-width: 3.5em; padding: 3px 9px; border-radius: 100px; background: var(--control-fill); color: var(--on-secondary); text-align: center; font-variant-numeric: tabular-nums; }
+
 .card, .dashboard-section, .settings-section, .calendar-surface, .report-parameters, .file-sidebar,
 .report-content, .members-section, .source-panels > section, .adjustment-shift-card, .overtime-panel {
   min-width: 0;
@@ -339,7 +377,7 @@ body { min-width: 0; transition: background var(--motion-slow) var(--motion-ease
 .report-workspace, .report-workspace.editor-focused { gap: 13px; }
 .file-list { position: relative; isolation: isolate; }
 .file-item { position: relative; z-index: 1; margin-bottom: 0; padding: 3px 5px 3px 10px; border-radius: 0; }
-.file-state { position: absolute; inset: 2px 0; z-index: -1; border-radius: 999px; pointer-events: none; transition: background-color var(--motion-fast) var(--motion-ease); }
+.file-item > .file-state { position: absolute; inset: 2px 0; z-index: -1; border-radius: 999px; pointer-events: none; transition: background-color var(--motion-fast) var(--motion-ease); }
 .file-item:not([data-current]):is(:hover, :focus-within) .file-state { background: var(--control-hover-fill); }
 .file-item .ui-button.quiet { padding: 3px 5px; }
 .file-item .ui-button.quiet:hover { background: transparent; }
@@ -363,14 +401,29 @@ body { min-width: 0; transition: background var(--motion-slow) var(--motion-ease
 .checkin-page .page-header { padding-bottom: 12px; }
 .checkin-page .today-clock {
   min-width: 127px;
-  padding: 7px 13px 4px;
+  padding: 9px 11px 4px;
   border: 1px solid var(--border);
   border-radius: 20px;
   background: var(--sidebar);
   gap: 0;
+  align-items: center;
 }
-.checkin-page .today-clock > strong { font-size: 25px; color: var(--on-secondary); }
 .checkin-page .today-clock > .ui-button { min-height: 31px; padding-block: 3px; }
+.minute-clock { --digit-height: 37px; --digit-surface: var(--surface); display: inline-flex; align-items: center; gap: 3px; color: var(--on-secondary); font-size: 25px; font-weight: 680; font-variant-numeric: tabular-nums; }
+.minute-clock-digit { position: relative; isolation: isolate; width: 22px; height: var(--digit-height); border-radius: 7px; background: var(--digit-surface); box-shadow: 0 1px 2px #15241a1a; perspective: 100px; }
+.minute-clock-digit::after { position: absolute; inset: 50% 2px auto; z-index: 2; height: 1px; background: color-mix(in srgb, var(--muted) 16%, transparent); content: ""; }
+.minute-clock-glyph { position: absolute; inset: 0; display: grid; place-items: center; height: var(--digit-height); }
+.minute-clock-colon { padding-inline: 1px; font-size: 18px; opacity: .7; }
+.minute-clock-motion { position: absolute; inset: 0; pointer-events: none; }
+.minute-clock-half { position: absolute; inset: 0 0 50%; overflow: hidden; border-radius: 7px 7px 0 0; background: var(--digit-surface); backface-visibility: hidden; }
+.minute-clock-half:is(.old-lower, .new-lower) { inset: 50% 0 0; border-radius: 0 0 7px 7px; }
+.minute-clock-half:is(.old-lower, .new-lower) .minute-clock-glyph { top: auto; }
+.minute-clock-half.old-upper { transform-origin: center bottom; animation: minute-flip-upper 220ms var(--motion-ease) both; }
+.minute-clock-half.old-lower { animation: minute-flip-dismiss 420ms steps(1, end) both; }
+.minute-clock-half.new-lower { transform-origin: center top; animation: minute-flip-lower 200ms var(--motion-ease) 220ms both; }
+@keyframes minute-flip-upper { to { transform: rotateX(-90deg); visibility: hidden; } }
+@keyframes minute-flip-lower { from { transform: rotateX(90deg); } }
+@keyframes minute-flip-dismiss { to { visibility: hidden; } }
 .day-agenda { display: grid; gap: 12px; border: 0; }
 .agenda-row {
   grid-template-columns: 118px minmax(0, 1fr);
@@ -514,4 +567,5 @@ body { min-width: 0; transition: background var(--motion-slow) var(--motion-ease
 }
 @media (prefers-reduced-motion: reduce) {
   md-ripple, md-select-option::part(ripple) { display: none; }
+  .minute-clock-motion { display: none; }
 }

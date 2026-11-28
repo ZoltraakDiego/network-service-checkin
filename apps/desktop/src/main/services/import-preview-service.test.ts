@@ -59,6 +59,34 @@ const options = {
   month: "2099-09",
   effectiveDate: "2099-09-01",
 };
+it("一次导入跨月有效期，首尾都生成班次，重导不重复，后月仍能预览正式源", async () => {
+  const { service, path, store, occurrences, attendance, members, settings } = await setup();
+  const period = { ...options, effectiveDate: "2099-09-28", expiryDate: "2099-11-02" };
+  await expect(service.preview(path, { ...period, expiryDate: "2099-09-27" })).rejects.toThrow("失效日期不能早于生效日期");
+  const preview = await service.preview(path, period);
+  expect(preview.period).toEqual({ effectiveDate: period.effectiveDate, expiryDate: period.expiryDate });
+  expect(preview.additions.some((line) => line.startsWith("2099-10-"))).toBe(true);
+  await service.apply({ id: preview.id, resolutions: {} });
+  const all = () => occurrences.list({ startDate: "2099-09-01", endDate: "2099-11-30" });
+  const first = all();
+  expect(first[0]?.date).toBe(period.effectiveDate);
+  expect(first.at(-1)?.date).toBe(period.expiryDate);
+  const repeat = await service.preview(path, period);
+  await service.apply({ id: repeat.id, resolutions: {} });
+  expect(all().map((shift) => shift.id)).toEqual(first.map((shift) => shift.id));
+  expect(store.prepare("SELECT COUNT(*) AS n FROM schedule_imports").get()!.n).toBe(1);
+  expect(store.prepare("SELECT COUNT(*) AS n FROM schedule_import_periods").get()!.n).toBe(1);
+
+  const report = new ReportService(store, new DashboardService(store, attendance, members), members, settings, resolve("resources/templates"));
+  const draft = report.getDraft(2099, 10);
+  const file = (await report.preview(draft)).files.find((item) => item.key === "schedule");
+  expect(file?.warnings).toEqual([]);
+  store.prepare(`INSERT INTO schedule_imports(id,source_name,source_path,source_sha256,month,effective_date,imported_at)
+    VALUES('empty-legacy','过期旧来源.xlsx','missing.xlsx','legacy','2099-10','2099-11-01','2099-11-02')`).run();
+  const november = report.getDraft(2099, 11);
+  expect((await report.preview(november)).files.find((item) => item.key === "schedule")?.warnings).toEqual([]);
+});
+
 it("解析预览不写业务数据，文件或数据变化后拒绝应用", async () => {
   const { store, service, path, members } = await setup();
   const revision = store.dataRevision();

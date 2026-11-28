@@ -41,6 +41,7 @@ import {
   ModalOverlay,
   Modal,
   Dialog,
+  DialogTrigger,
   MenuTrigger,
   Menu,
   MenuItem,
@@ -54,6 +55,7 @@ import "@material/web/select/select-option.js";
 import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
 import { LocalizationProvider } from "@mui/x-date-pickers/LocalizationProvider";
 import { TimeClock } from "@mui/x-date-pickers/TimeClock";
+import { MonthCalendar } from "@mui/x-date-pickers/MonthCalendar";
 import { zhCN } from "@mui/x-date-pickers/locales";
 import dayjs from "dayjs";
 import "dayjs/locale/zh-cn";
@@ -442,6 +444,57 @@ export function MemberCombobox({
 
 const clockLocale = zhCN.components.MuiLocalizationProvider.defaultProps.localeText;
 
+function MonthField({ label, value, disabled, onChange }: {
+  label: string;
+  value: string;
+  disabled?: boolean;
+  onChange(month: string): void;
+}) {
+  const selected = /^\d{4}-(0[1-9]|1[0-2])$/.test(value) ? dayjs(`${value}-01`) : null;
+  const [open, setOpen] = useState(false);
+  const [year, setYear] = useState(() => selected?.year() ?? dayjs().year());
+  return (
+    <DialogTrigger isOpen={open} onOpenChange={(next) => {
+      if (next) setYear(selected?.year() ?? dayjs().year());
+      setOpen(next);
+    }}>
+      <Button className="ui-month-trigger" aria-label={label} isDisabled={disabled}>
+        <span>{selected ? `${selected.year()} 年 ${selected.month() + 1} 月` : "选择月份"}</span>
+        <MaterialIcon name="calendar" />
+      </Button>
+      <Popover className="ui-popover material-menu-popover ui-month-popover" placement="bottom end">
+        <Dialog aria-label={`选择${label}`}>
+          <div className="ui-month-heading">
+            <AppButton variant="quiet" size="compact" className="month-year-prev" aria-label="上一年" disabled={year <= 1000} onClick={() => setYear(year - 1)}>
+              <MaterialIcon name="chevron" />
+            </AppButton>
+            <strong aria-live="polite">{year} 年</strong>
+            <AppButton variant="quiet" size="compact" className="month-year-next" aria-label="下一年" disabled={year >= 9999} onClick={() => setYear(year + 1)}>
+              <MaterialIcon name="chevron" />
+            </AppButton>
+          </div>
+          <LocalizationProvider dateAdapter={AdapterDayjs} adapterLocale="zh-cn" localeText={clockLocale}>
+            <MonthCalendar
+              key={year}
+              monthsPerRow={3}
+              value={selected?.year() === year ? selected : null}
+              referenceDate={dayjs(`${year}-01-01`)}
+              minDate={dayjs("1000-01-01")}
+              maxDate={dayjs("9999-12-31")}
+              onChange={(next) => { setOpen(false); onChange(next.format("YYYY-MM")); }}
+              sx={{
+                width: "100%",
+                "& .MuiMonthCalendar-button": { color: "var(--text)", '&:hover': { background: "var(--control-hover-fill)" } },
+                "& .MuiMonthCalendar-button.Mui-selected, & .MuiMonthCalendar-button.Mui-selected:focus": { color: "var(--on-secondary)", background: "var(--control-fill)" },
+              }}
+            />
+          </LocalizationProvider>
+        </Dialog>
+      </Popover>
+    </DialogTrigger>
+  );
+}
+
 function TimeDial({ label, value, disabled, onCommit }: {
   label: string;
   value: string;
@@ -551,6 +604,10 @@ export function AppInput({
         </span>
       </Control>
     );
+  }
+  if (type === "month") {
+    return <MonthField label={label} value={String(value ?? "")} disabled={disabled || props.readOnly}
+      onChange={(month) => onChange?.(change<HTMLInputElement>(month))} />;
   }
   if (type === "number")
     return (
@@ -703,6 +760,7 @@ export function AppDialog({
   children,
   drawer = false,
   className = "",
+  role = "dialog",
 }: {
   open: boolean;
   title: string;
@@ -711,6 +769,7 @@ export function AppDialog({
   children: ReactNode | ((actions: DialogActions) => ReactNode);
   drawer?: boolean;
   className?: string;
+  role?: "dialog" | "alertdialog";
 }) {
   const [closing, setClosing] = useState(false);
   const closeAction = useRef<() => void>(null);
@@ -764,7 +823,7 @@ export function AppDialog({
       }}
     >
       <Modal ref={modal} className={`ui-modal ${className}`} data-closing={closing || undefined}>
-        <Dialog aria-label={visibleTitle}>
+        <Dialog aria-label={visibleTitle} role={role}>
           <header className="ui-dialog-header">
             <Heading slot="title">{visibleTitle}</Heading>
             <AppButton variant="quiet" className="dialog-close" aria-label="关闭" onClick={requestClose}>

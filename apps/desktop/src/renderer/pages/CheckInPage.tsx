@@ -26,6 +26,7 @@ import { useCommand } from "../data/commands";
 import { errorMessage } from "../App";
 import { ManualEntry, RecordDetail } from "./RecordsPage";
 import { MaterialIcon } from "../material-icons";
+import { MinuteClock } from "../components/MinuteClock";
 import {
   ATTENDANCE_STATE_LABEL,
   ATTENDANCE_STATE_MARK,
@@ -133,7 +134,7 @@ export function CheckInPage({
           </p>
         </div>
         <div className="today-clock">
-          <strong>{formatLocalTime(now)}</strong>
+          <MinuteClock time={formatLocalTime(now)} />
           <AppButton variant="quiet" onClick={onOpenRecords}>
             今日记录 →
           </AppButton>
